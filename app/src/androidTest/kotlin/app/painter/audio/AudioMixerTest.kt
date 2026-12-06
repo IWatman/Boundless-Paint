@@ -66,8 +66,8 @@ class AudioMixerTest {
                 val expectedUs = 2_000_000L
                 val durationUs = format.getLong(MediaFormat.KEY_DURATION)
                 assertTrue(
-                    "mixed duration $durationUs is not within one AAC frame of 2 s",
-                    abs(durationUs - expectedUs) <= 23_220L,
+                    "mixed duration $durationUs differs from 2 s",
+                    abs(durationUs - expectedUs) <= 1_000L,
                 )
                 extractor.selectTrack(0)
                 val buffer = java.nio.ByteBuffer.allocate(1 shl 16)
@@ -86,7 +86,7 @@ class AudioMixerTest {
                 assertTrue("no AAC samples", samples > 0)
                 assertTrue(
                     "audio extends past the video end: last $last",
-                    last <= expectedUs + 23_220L,
+                    last < expectedUs,
                 )
             } finally {
                 extractor.release()

@@ -106,7 +106,7 @@ class ProjectStore(val rootDir: File) {
             ProjectIO.importPnt(input, staging)
             val manifest = readManifest(staging)
             val archivedId = (manifest["id"] as? JsonPrimitive)?.content
-            val id = archivedId?.takeIf { isValidId(it) && !dirFor(it).exists() }
+            val id = archivedId?.takeIf { isValidId(it) && idIsAvailable(it) }
                 ?: UUID.randomUUID().toString()
             val dst = dirFor(id)
             val name = (manifest["name"] as? JsonPrimitive)?.content?.ifBlank { "Restored" } ?: "Restored"
@@ -130,7 +130,13 @@ class ProjectStore(val rootDir: File) {
     }
 
     private fun isValidId(id: String): Boolean =
-        id.isNotEmpty() && id.none { it == '/' || it == '\\' || it == ':' } && id != "." && id != ".."
+        id.isNotEmpty() && id.none { it == '/' || it == '\\' || it == ':' } && id != "." && id != ".." &&
+            !id.endsWith(FsUtil.TMP_SUFFIX, ignoreCase = true) && !id.endsWith(FsUtil.OLD_SUFFIX, ignoreCase = true)
+
+    private fun idIsAvailable(id: String): Boolean {
+        val dir = dirFor(id)
+        return !dir.exists() && !FsUtil.tmpOf(dir).exists() && !FsUtil.oldOf(dir).exists()
+    }
 
     /** Renames project [id] by rewriting only the `name` field of its manifest. */
     fun rename(id: String, name: String) {

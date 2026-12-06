@@ -111,12 +111,12 @@ object VideoExporter {
                         continue
                     }
                     if (outIndex < 0) continue
-                    // Keep the tracks interleaved by PTS: all audio before this video sample is written first.
-                    if (muxerStarted && audioReader != null) {
-                        audioReader.writeBefore(m, audioTrackIndex, info.presentationTimeUs, videoEndUs)
-                    }
                     val buffer = c.getOutputBuffer(outIndex)
-                    if (buffer != null && info.size > 0 && muxerStarted) {
+                    if (buffer != null && info.size > 0 && muxerStarted &&
+                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                    ) {
+                        // Keep the tracks interleaved by PTS.
+                        audioReader?.writeBefore(m, audioTrackIndex, info.presentationTimeUs, videoEndUs)
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         m.writeSampleData(trackIndex, buffer, info)
@@ -170,7 +170,7 @@ object VideoExporter {
             if (!muxerStarted) throw VideoExportException("The encoder produced no video track")
             if (isCancelled()) throw VideoExportCancelled()
             // Audio that starts after the last video sample still belongs to the file, up to the video end.
-            if (audioReader != null) audioReader.flushBefore(m, audioTrackIndex, videoEndUs)
+            if (audioReader != null) audioReader.finish(m, audioTrackIndex, videoEndUs)
             m.stop()
             muxerStarted = false
             success = true
@@ -312,6 +312,8 @@ object VideoExporter {
             }
         }
 
+        private var lastSampleUs = Long.MIN_VALUE
+
         /** Writes every pending sample with `pts < limitUs` and `pts < endUs`. */
         fun writeBefore(muxer: MediaMuxer, trackIndex: Int, limitUs: Long, endUs: Long) {
             while (true) {
@@ -320,14 +322,19 @@ object VideoExporter {
                 buffer.position(0)
                 buffer.limit(info.size)
                 muxer.writeSampleData(trackIndex, buffer, info)
+                lastSampleUs = info.presentationTimeUs
                 pending = false
                 extractor.advance()
             }
         }
 
-        /** Writes the remaining samples up to [endUs]; used after the last video sample. */
-        fun flushBefore(muxer: MediaMuxer, trackIndex: Int, endUs: Long) {
+        /** Writes the remaining samples and sets the duration of the final packet. */
+        fun finish(muxer: MediaMuxer, trackIndex: Int, endUs: Long) {
             writeBefore(muxer, trackIndex, Long.MAX_VALUE, endUs)
+            if (lastSampleUs == Long.MIN_VALUE) return
+            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else endUs
+            val trackEndUs = min(endUs, durationUs)
+            if (trackEndUs > lastSampleUs) muxer.finishTrackAt(trackIndex, trackEndUs)
         }
 
         private fun readNext(): Boolean {
@@ -352,4 +359,10 @@ object VideoExporter {
             runCatching { extractor.release() }
         }
     }
+}
+
+/** Sets the MP4 track's end time without adding another encoded sample. */
+internal fun MediaMuxer.finishTrackAt(trackIndex: Int, endUs: Long) {
+    val end = MediaCodec.BufferInfo().apply { set(0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM) }
+    writeSampleData(trackIndex, ByteBuffer.allocateDirect(1), end)
 }

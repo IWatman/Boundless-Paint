@@ -23,6 +23,14 @@ class AvcEncoder internal constructor(
         return runCatching { video.areSizeAndRateSupported(width, height, fps.toDouble()) }
             .getOrDefault(false)
     }
+
+    internal fun clampBitRate(bitRate: Int): Int = video.bitrateRange.clamp(bitRate)
+
+    internal fun alignedWidth(width: Int): Int =
+        maxOf(width / widthAlignment * widthAlignment, video.supportedWidths.lower)
+
+    internal fun alignedHeight(height: Int): Int =
+        maxOf(height / heightAlignment * heightAlignment, video.supportedHeights.lower)
 }
 
 /** Device H.264 encoder discovery for the export dialog and the exporter (spec/VIDEO-MODE.md §6.4). */
@@ -40,8 +48,10 @@ object VideoEncoders {
      * hardware 720p encoder still offers 1080p), then hardware acceleration, then flexible YUV input.
      * Null when the device has no AVC encoder that accepts planar or flexible YUV.
      */
+    fun best(): AvcEncoder? = bufferEncoders().firstOrNull()
+
     @Suppress("DEPRECATION")
-    fun best(): AvcEncoder? {
+    internal fun bufferEncoders(): List<AvcEncoder> {
         val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }
             .getOrDefault(emptyArray())
         val candidates = ArrayList<Candidate>()
@@ -64,20 +74,21 @@ object VideoEncoders {
                 flexible = flexible,
             )
         }
-        val best = candidates.sortedWith(
+        return candidates.sortedWith(
             compareByDescending<Candidate> {
                 it.video.supportedWidths.upper.toLong() * it.video.supportedHeights.upper.toLong()
             }
                 .thenByDescending { it.info.isHardwareAccelerated }
                 .thenByDescending { it.flexible }
                 .thenBy { it.info.name },
-        ).firstOrNull() ?: return null
-        return AvcEncoder(
-            name = best.info.name,
-            colorFormat = best.colorFormat,
-            widthAlignment = best.video.widthAlignment.coerceAtLeast(2),
-            heightAlignment = best.video.heightAlignment.coerceAtLeast(2),
-            video = best.video,
-        )
+        ).map {
+            AvcEncoder(
+                name = it.info.name,
+                colorFormat = it.colorFormat,
+                widthAlignment = it.video.widthAlignment.coerceAtLeast(2),
+                heightAlignment = it.video.heightAlignment.coerceAtLeast(2),
+                video = it.video,
+            )
+        }
     }
 }

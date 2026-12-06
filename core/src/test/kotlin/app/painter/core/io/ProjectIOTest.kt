@@ -417,6 +417,24 @@ class ProjectIOTest {
     }
 
     @Test
+    fun importedArchiveGetsAVisibleIdWhenItsIdUsesASaveSuffix() {
+        val store = ProjectStore(File(tmpRoot, "reserved-projects").apply { mkdirs() })
+        for (suffix in listOf(FsUtil.TMP_SUFFIX, FsUtil.OLD_SUFFIX)) {
+            val source = File(tmpRoot, "source$suffix-input")
+            val doc = Document(64, 32, name = "Imported", id = "legacy$suffix")
+            ProjectIO.save(doc, source, null)
+            val archive = ByteArrayOutputStream().also { ProjectIO.exportPnt(source, it) }.toByteArray()
+
+            val id = store.importArchive(ByteArrayInputStream(archive))
+            store.recoverInterrupted()
+
+            assertNotEquals(doc.id, id)
+            assertTrue(store.list().any { it.id == id })
+            assertEquals(id, ProjectIO.load(store.dirFor(id)).id)
+        }
+    }
+
+    @Test
     fun unknownNodeKindIsSkipped() {
         val dir = File(tmpRoot, "unk")
         dir.mkdirs()

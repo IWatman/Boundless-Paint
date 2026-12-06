@@ -116,6 +116,8 @@ class VideoExporterAudioTest {
                     }
                     assertTrue("no video track", videoTrack >= 0)
                     assertTrue("no AAC track", audioTrack >= 0)
+                    val audioDurationUs = extractor.getTrackFormat(audioTrack).getLong(MediaFormat.KEY_DURATION)
+                    assertTrue("audio track duration is $audioDurationUs", abs(audioDurationUs - 1_000_000L) <= 1_000L)
                     extractor.selectTrack(audioTrack)
                     val buffer = java.nio.ByteBuffer.allocate(1 shl 16)
                     assertTrue("no audio samples", extractor.readSampleData(buffer, 0) >= 0)
@@ -130,7 +132,7 @@ class VideoExporterAudioTest {
                     }
                     assertTrue(
                         "audio extends past the 1 s video: $last",
-                        last <= 1_000_000L + 23_220L,
+                        last < 1_000_000L,
                     )
                 } finally {
                     extractor.release()

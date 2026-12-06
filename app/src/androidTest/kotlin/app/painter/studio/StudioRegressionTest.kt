@@ -75,6 +75,17 @@ class StudioRegressionTest {
     }
 
     @Test
+    fun missingProjectRenameReportsFailureWithoutClosingTheStudio() = runBlocking {
+        val id = withContext(Dispatchers.Main) {
+            vm.renameProject("missing-project", "Renamed")
+            document().id
+        }
+        val error = withTimeout(5_000) { vm.saveError.first { it != null } }
+        assertEquals(instrumentation.targetContext.getString(app.painter.R.string.project_operation_failed), error)
+        assertEquals(id, withContext(Dispatchers.Main) { document().id })
+    }
+
+    @Test
     fun liquifyCancelRestoresOnlyTheOriginalLayerAcrossDrags() {
         instrumentation.runOnMainSync {
             val doc = document()
@@ -133,12 +144,12 @@ class StudioRegressionTest {
                 vm.onToolUp(24f, 24f)
             },
         )
-        for (operation in operations) {
+        for ((index, operation) in operations.withIndex()) {
             instrumentation.runOnMainSync {
                 val layer = document().activeRaster!!
                 layer.pixels.setPixel(10, 10, 1f, 0f, 0f, 1f)
                 operation()
-                assertTrue(vm.state.value.filterBusy)
+                assertTrue("Raster operation ${index + 1} must be pending before clearing the layer", vm.state.value.filterBusy)
                 // Main is occupied by this block: the worker cannot commit before this edit.
                 vm.clearLayer(layer.id)
             }
