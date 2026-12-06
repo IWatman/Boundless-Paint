@@ -580,7 +580,7 @@
     <string name="stylus_palm_stylus_only">Stylus only</string>
     <string name="stylus_palm_stylus_only_hint">The finger stops drawing once the pen was used.</string>
     <string name="stylus_palm_hover">Hover reject</string>
-    <string name="stylus_palm_hover_hint">Also ignores the finger while the pen hovers.</string>
+    <string name="stylus_palm_hover_hint">Ignores finger input while the pen hovers and for 300 ms afterward.</string>
     <string name="stylus_done">Done</string>
     <string name="stylus_calibration">Pressure calibration</string>
     <string name="stylus_calibration_auto">Auto range</string>

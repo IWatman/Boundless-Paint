@@ -84,7 +84,8 @@ class GestureRouter(private val view: View, private val host: Host) {
      * of a touchscreen pen that is not down ("pointer is not down"), so a click in hover shows up only as a
      * change of the hover events' button state.
      */
-    private var hoverButtons = 0
+    private var observedPenButtons = 0
+    private var penDeviceId: Int? = null
     /** `eventTime` the pen last left hover, −1 while that never happened (see [FingerGate.HOVER_REJECT_MS]). */
     private var hoverLeftAt = -1L
 
@@ -119,7 +120,7 @@ class GestureRouter(private val view: View, private val host: Host) {
     private var extraDown = 0L
     private var extraValid = false
 
-    private var navActive = false
+    private var navPointers = 0
     private var navStart = 0L
     private var navStartZoom = 1f
     private var tapValid = false
@@ -138,12 +139,18 @@ class GestureRouter(private val view: View, private val host: Host) {
     private var trMinP = 1f
     private var trMaxP = 0f
     private var trMaxTilt = 0f
+    private var trFirstAzimuth = Float.NaN
+    private var trAzimuthRange = 0f
 
     private fun trace(msg: String) = Log.d(TRACE_TAG, msg)
 
     private fun traceStroke(end: String) {
-        if (trCount > 0) trace("stroke $end tool=$trTool samples=$trCount pressure=%.3f..%.3f maxTilt=%.2f".format(trMinP, trMaxP, trMaxTilt))
+        if (trCount > 0) trace(
+            "stroke $end tool=$trTool samples=$trCount pressure=%.3f..%.3f maxTilt=%.2f azimuthChange=%.2f"
+                .format(trMinP, trMaxP, trMaxTilt, trAzimuthRange),
+        )
         trCount = 0; trMinP = 1f; trMaxP = 0f; trMaxTilt = 0f
+        trFirstAzimuth = Float.NaN; trAzimuthRange = 0f
     }
 
     /**
@@ -251,18 +258,13 @@ class GestureRouter(private val view: View, private val host: Host) {
         if (hovering != penHovering) trace("pen hover ${if (hovering) "enter" else "exit"}")
         penHovering = hovering
         if (!hovering) hoverLeftAt = e.eventTime
-        val buttons = if (hovering) e.buttonState else 0
-        if (buttons != hoverButtons) onHoverButtons(tool, buttons, e.eventTime)
+        val buttons = e.buttonState
+        if (buttons != observedPenButtons) onHoverButtons(tool, buttons, e.eventTime)
     }
 
     /** Pen buttons of a hovering pen changed to [buttons]: arms the hold action and fires the click of a new press. */
     private fun onHoverButtons(tool: Int, buttons: Int, time: Long) {
-        val pressed = buttons and hoverButtons.inv()
-        hoverButtons = buttons
-        penHold = penButtons.holdAction(tool, buttons)
-        if (pressed == 0) return
-        trace("pen button press in hover state=$buttons")
-        val click = penButtons.clickAction(tool, pressed)
+        val click = readPenButtons(tool, buttons)
         if (click != PenAction.NONE && state == State.IDLE) fireClick(click, time)
     }
 
@@ -273,14 +275,16 @@ class GestureRouter(private val view: View, private val host: Host) {
         view.removeCallbacks(longPressRunnable)
         val downTool = e.getToolType(0)
         val downIsFinger = downTool == MotionEvent.TOOL_TYPE_FINGER || downTool == MotionEvent.TOOL_TYPE_UNKNOWN
+        val downMode = fingerMode(downTool, e.eventTime)
         // A second finger tap of a double tap fits the canvas and draws nothing; the pen is never affected.
-        if (downIsFinger && consumeDoubleTap(e)) return
+        if (downIsFinger && downMode != FingerMode.IGNORE && consumeDoubleTap(e)) return
         // Any other touch lands a tap dot that is still waiting for its double-tap window.
         commitTapDot()
         pending.clear()
         extraId = -1
-        navActive = false
+        navPointers = 0
         trCount = 0; trMinP = 1f; trMaxP = 0f; trMaxTilt = 0f
+        trFirstAzimuth = Float.NaN; trAzimuthRange = 0f
         gestureStart = e.eventTime
         maxPointers = 1
         recordDown(e, 0)
@@ -289,32 +293,37 @@ class GestureRouter(private val view: View, private val host: Host) {
         strokeStart = e.eventTime
         strokeMaxMove = 0f
         val tool = downTool
-        if (host.listener?.toolActive == true) {
-            // Selection-style tool: raw single-pointer input in document coordinates.
-            state = State.TOOL
-            val p = point(e, 0, -1, false)
-            host.listener?.onToolDown(p.x, p.y)
-            return
-        }
         if (isPen(tool)) {
             penSeen = true
             penHovering = false
+            penDeviceId = e.deviceId
+        }
+        when (downMode) {
+            FingerMode.IGNORE -> {
+                state = State.IGNORE
+                trace("finger rejected near pen")
+                return
+            }
+            FingerMode.NAVIGATE -> {
+                trace("finger navigate")
+                enterNav(e)
+                return
+            }
+            FingerMode.DRAW -> Unit
         }
         val action = penAction(tool, e)
+        if (penClick(tool, e)) return
         if (action == PenAction.EYEDROPPER) {
             // Primary pen button held: the pen touch samples the colour instead of drawing (§4.3).
             state = State.PICK
             pick(e, 0)
             return
         }
-        if (penClick(tool, e)) return
-        if (tool == MotionEvent.TOOL_TYPE_FINGER || tool == MotionEvent.TOOL_TYPE_UNKNOWN) {
-            // Finger and palm rule of §4.3: once the pen was seen the finger may only navigate.
-            if (fingerMode(tool, e.eventTime) == FingerMode.NAVIGATE) {
-                trace("finger navigate")
-                enterNav(e)
-                return
-            }
+        if (host.listener?.toolActive == true) {
+            state = State.TOOL
+            val p = point(e, 0, -1, false)
+            host.listener?.onToolDown(p.x, p.y)
+        } else if (downIsFinger) {
             state = State.PENDING
             pending.add(point(e, 0, -1, false))
             view.postDelayed(longPressRunnable, LONG_PRESS_MS)
@@ -355,6 +364,7 @@ class GestureRouter(private val view: View, private val host: Host) {
     }
 
     private fun onMove(e: MotionEvent) {
+        if (handleContactButtons(e)) return
         if (state == State.PICK) {
             // Dragging with the primary pen button held keeps sampling the colour.
             val idx = e.findPointerIndex(strokeId)
@@ -400,7 +410,8 @@ class GestureRouter(private val view: View, private val host: Host) {
                         if (movedFromDown(e, i) > TAP_SLOP_PX) { tapValid = false; break }
                     }
                 }
-                if (navActive && e.pointerCount == 2) applyNav(e)
+                if (navPointers == 2 && e.pointerCount == 2) applyNav(e)
+                if (navPointers == 1 && e.pointerCount == 1 && !tapValid) applyPan(e)
             }
             State.TOOL -> { val ti = e.findPointerIndex(strokeId)
                 if (ti >= 0) { val p = point(e, ti, -1, false); host.listener?.onToolMove(p.x, p.y) }
@@ -429,11 +440,11 @@ class GestureRouter(private val view: View, private val host: Host) {
             }
             State.NAV -> {
                 val remaining = e.pointerCount - 1
-                if (remaining < 2 && navActive && !tapValid &&
+                if (remaining < 2 && navPointers == 2 && !tapValid &&
                     e.eventTime - navStart < TAP_MS &&
                     host.transform.zoom / navStartZoom < QUICK_PINCH_RATIO
                 ) {
-                    navActive = false
+                    navPointers = 0
                     state = State.IGNORE
                     trace("fit(quick pinch)")
                     host.requestFit()
@@ -447,6 +458,10 @@ class GestureRouter(private val view: View, private val host: Host) {
 
     private fun onUp(e: MotionEvent) {
         view.removeCallbacks(longPressRunnable)
+        if (handleContactButtons(e)) {
+            clear()
+            return
+        }
         val l = host.listener
         when (state) {
             State.PENDING -> {
@@ -506,7 +521,6 @@ class GestureRouter(private val view: View, private val host: Host) {
      * armed for the next touch, a click action fires at once.
      */
     private fun onPenButton(e: MotionEvent) {
-        val pressed = e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS
         val tool = when {
             e.pointerCount > 0 -> e.getToolType(0)
             // A pen in hover may carry no pointer: fall back to the device source (mouse mode included).
@@ -514,13 +528,50 @@ class GestureRouter(private val view: View, private val host: Host) {
                 MotionEvent.TOOL_TYPE_STYLUS
             else -> MotionEvent.TOOL_TYPE_UNKNOWN
         }
-        // Keep the hover tracking in step, so a driver that sends both events does not fire twice.
-        hoverButtons = e.buttonState
-        penHold = penButtons.holdAction(tool, e.buttonState)
-        // On release the button is already gone from getButtonState(); actionButton names it.
-        val mask = if (pressed) e.buttonState else e.buttonState or e.actionButton
-        val click = penButtons.clickAction(tool, mask)
-        if (pressed && click != PenAction.NONE && state == State.IDLE) fireClick(click, e.eventTime)
+        if (state != State.IDLE && e.deviceId != penDeviceId) return
+        val buttons = if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+            e.buttonState or e.actionButton
+        } else {
+            e.buttonState and e.actionButton.inv()
+        }
+        val click = readPenButtons(tool, buttons)
+        dispatchPenClick(click, e.eventTime)
+    }
+
+    /** A press may arrive as a generic button event or as a new bit on a touch sample. */
+    private fun readPenButtons(tool: Int, buttons: Int): PenAction {
+        if (!isPen(tool)) return PenAction.NONE
+        val pressed = buttons and observedPenButtons.inv()
+        observedPenButtons = buttons
+        penHold = penButtons.holdAction(tool, buttons)
+        return penButtons.clickAction(tool, pressed)
+    }
+
+    private fun handleContactButtons(e: MotionEvent): Boolean {
+        if (e.deviceId != penDeviceId) return false
+        val index = e.findPointerIndex(strokeId)
+        if (index < 0 || !isPen(e.getToolType(index))) return false
+        return dispatchPenClick(readPenButtons(e.getToolType(index), e.buttonState), e.eventTime)
+    }
+
+    private fun dispatchPenClick(click: PenAction, time: Long): Boolean {
+        if (click == PenAction.NONE) return false
+        when (state) {
+            State.IDLE -> Unit
+            State.STROKE -> {
+                traceStroke("cancel(pen button)")
+                host.listener?.onStrokeCancel()
+                state = State.IGNORE
+            }
+            State.TOOL -> {
+                host.listener?.onToolCancel()
+                state = State.IGNORE
+            }
+            State.PICK -> state = State.IGNORE
+            else -> return false
+        }
+        fireClick(click, time)
+        return true
     }
 
     /**
@@ -548,11 +599,14 @@ class GestureRouter(private val view: View, private val host: Host) {
      * hover button events); true when the touch is consumed and no stroke starts.
      */
     private fun penClick(tool: Int, e: MotionEvent): Boolean {
-        val click = penButtons.clickAction(tool, e.buttonState)
-        if (click == PenAction.NONE) return false
+        if (!isPen(tool)) return false
+        val pressed = readPenButtons(tool, e.buttonState)
+        if (penButtons.clickAction(tool, e.buttonState) == PenAction.NONE) return false
         state = State.IGNORE
         // A touch right after the same button fired in hover must not undo twice.
-        if (e.eventTime - lastPenClick > CLICK_DEBOUNCE_MS) fireClick(click, e.eventTime)
+        if (pressed != PenAction.NONE && e.eventTime - lastPenClick > CLICK_DEBOUNCE_MS) {
+            fireClick(pressed, e.eventTime)
+        }
         return true
     }
 
@@ -580,7 +634,8 @@ class GestureRouter(private val view: View, private val host: Host) {
         pending.clear()
         strokeId = -1
         extraId = -1
-        navActive = false
+        navPointers = 0
+        penDeviceId = null
     }
 
     private fun enterNav(e: MotionEvent) {
@@ -604,11 +659,14 @@ class GestureRouter(private val view: View, private val host: Host) {
             count++
             if (i0 < 0) i0 = i else if (i1 < 0) i1 = i
         }
-        if (count != 2) {
-            navActive = false
+        navPointers = count
+        if (count == 1) {
+            host.transform.screenToDoc(e.getX(i0), e.getY(i0), docTmp)
+            anchorDocX = docTmp[0]
+            anchorDocY = docTmp[1]
             return
         }
-        navActive = true
+        if (count != 2) return
         val x0 = e.getX(i0); val y0 = e.getY(i0)
         val x1 = e.getX(i1); val y1 = e.getY(i1)
         host.transform.screenToDoc((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, docTmp)
@@ -618,6 +676,12 @@ class GestureRouter(private val view: View, private val host: Host) {
         startAngle = Math.toDegrees(atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())).toFloat()
         startZoom = host.transform.zoom
         startRawRot = rawRot
+    }
+
+    private fun applyPan(e: MotionEvent) {
+        val t = host.transform
+        t.placeDocPoint(anchorDocX, anchorDocY, e.x, e.y, t.zoom, t.rotationDeg)
+        host.onTransformChanged()
     }
 
     private fun applyNav(e: MotionEvent) {
@@ -690,6 +754,12 @@ class GestureRouter(private val view: View, private val host: Host) {
             if (pressure < trMinP) trMinP = pressure
             if (pressure > trMaxP) trMaxP = pressure
             if (tilt > trMaxTilt) trMaxTilt = tilt
+            // Orientation is unstable when the pen is nearly vertical.
+            if (tilt >= 0.1f && orientation.isFinite()) {
+                if (trFirstAzimuth.isNaN()) trFirstAzimuth = orientation
+                val delta = Math.toDegrees((orientation - trFirstAzimuth).toDouble()).toFloat()
+                trAzimuthRange = max(trAzimuthRange, kotlin.math.abs(ViewTransform.normalizeDeg(delta)))
+            }
         }
         val t = host.transform
         t.screenToDoc(sx, sy, docTmp)

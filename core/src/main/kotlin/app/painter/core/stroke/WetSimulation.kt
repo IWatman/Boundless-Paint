@@ -239,12 +239,12 @@ internal class WetSimulation(
                     readCell(own, cx0 + 1, cy0, quad, 4)
                     readCell(own, cx0, cy0 + 1, quad, 8)
                     readCell(own, cx0 + 1, cy0 + 1, quad, 12)
-                    for (ch in 0 until CHANNELS) {
-                        val top = quad[ch] + (quad[4 + ch] - quad[ch]) * fx
-                        val bottom = quad[8 + ch] + (quad[12 + ch] - quad[8 + ch]) * fx
-                        val s = top + (bottom - top) * fy
-                        sample[ch] = if (s.isFinite()) s else 0f
+                    val coverage = interpolate(quad, 3, fx, fy)
+                    if (coverage <= 0f) {
+                        tile.write(tile.index(px, py), 0f, 0f, 0f, 0f)
+                        continue
                     }
+                    for (ch in 0 until 3) sample[ch] = interpolate(quad, ch, fx, fy)
                     val g0 = grainAt(own, cx0, cy0)
                     val g1 = grainAt(own, cx0 + 1, cy0)
                     val g2 = grainAt(own, cx0, cy0 + 1)
@@ -252,7 +252,7 @@ internal class WetSimulation(
                     val gTop = g0 + (g1 - g0) * fx
                     val gn = gTop + (g2 + (g3 - g2) * fx - gTop) * fy
                     val grain = 1f + GRAIN * (2f * gn - 1f)
-                    val alpha = (sample[3] * grain).coerceIn(0f, 1f)
+                    val alpha = (coverage * grain).coerceIn(0f, 1f)
                     tile.write(
                         tile.index(px, py),
                         channel(sample[0] * grain, alpha),
@@ -266,6 +266,13 @@ internal class WetSimulation(
             tile.markDirty()
         }
         dirty.clear()
+    }
+
+    private fun interpolate(quad: FloatArray, ch: Int, fx: Float, fy: Float): Float {
+        val top = quad[ch] + (quad[4 + ch] - quad[ch]) * fx
+        val bottom = quad[8 + ch] + (quad[12 + ch] - quad[8 + ch]) * fx
+        val sample = top + (bottom - top) * fy
+        return if (sample.isFinite()) sample else 0f
     }
 
     /** Boundary pixels of a neighbour tile; the interior does not sample the neighbouring wet tile. */
@@ -517,6 +524,19 @@ internal class WetSimulation(
                 }
                 val w0 = w[idx]
                 val wet0 = w0 >= DRY
+                // A dry interior cell surrounded by dry neighbours cannot change during this tick.
+                // Most of a tile may be outside the stroke, especially during drying.
+                if (!wet0 && i > 0 && i < CELL_MASK && j > 0 && j < CELL_MASK &&
+                    w[idx - 1] < DRY && w[idx + 1] < DRY &&
+                    w[idx - CELLS] < DRY && w[idx + CELLS] < DRY
+                ) {
+                    nw[idx] = w0
+                    np[k] = p[k]
+                    np[k + 1] = p[k + 1]
+                    np[k + 2] = p[k + 2]
+                    np[k + 3] = p[k + 3]
+                    continue
+                }
                 val pr = p[k]
                 val pg = p[k + 1]
                 val pb = p[k + 2]

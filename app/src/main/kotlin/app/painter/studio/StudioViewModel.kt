@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import android.text.format.Formatter
 import android.app.Application
 import android.graphics.Bitmap
@@ -16,6 +17,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.painter.R
+import app.painter.BuildConfig
+import app.painter.core.stroke.WatercolorParams
 import app.painter.audio.AudioImportFailure
 import app.painter.audio.AudioMixFailure
 import app.painter.audio.AudioMixer
@@ -693,7 +696,10 @@ class StudioViewModel(
     }
 
     fun detachCanvas(view: CanvasView) {
-        if (canvas === view) canvas = null
+        if (canvas === view) {
+            if (strokeFrameView === view) stroke?.let { drainStrokePoints(it) }
+            canvas = null
+        }
     }
 
     override fun onStrokeBegin(p: InputPoint, deviceDescriptor: String, penEraser: Boolean) {
@@ -755,6 +761,11 @@ class StudioViewModel(
         )
         stroke = engine
         strokeOnMask = layer == null
+        val watercolor = brush.params.special is WatercolorParams
+        strokeBatchAtVsync = brush.params.size >= 200f && !watercolor
+        strokeTiming = if (BuildConfig.DEBUG && (brush.params.size >= 200f || watercolor)) {
+            BrushTiming(brush.id, brush.params.size)
+        } else null
         // Only paint/erase paths can be replayed: smudge, clone and filter strokes depend on pixels that a
         // later replay would not see.
         pendingVectorStroke = if (layer is VectorLayer && (mode == StrokeMode.PAINT || mode == StrokeMode.ERASE)) {
@@ -801,11 +812,60 @@ class StudioViewModel(
         return CloneSource(layerId = layer.id, offsetX = offset.x, offsetY = offset.y, aligned = true)
     }
 
+    // A broad brush can hit the same tiles on several touch events before the display draws again.
+    // Keep every real sample, but rasterize and upload those batches together once per frame.
+    private val queuedStrokePoints = ArrayList<InputPoint>()
+    private var strokeBatchAtVsync = false
+    private class BrushTiming(val brushId: String, val size: Float) {
+        var batches = 0
+        var rasterPeakNs = 0L
+        var previewPeakNs = 0L
+        var rasterTotalNs = 0L
+    }
+    private var strokeTiming: BrushTiming? = null
+    private var strokeFrameView: CanvasView? = null
+    private val strokeFrame = Runnable {
+        strokeFrameView = null
+        stroke?.let(::drainStrokePoints)
+    }
+
     override fun onStrokeMove(points: List<InputPoint>) {
         val engine = stroke ?: return
+        val view = canvas
+        if (view != null && strokeBatchAtVsync && !strokeOnMask) {
+            for (point in points) if (!point.predicted) queuedStrokePoints.add(point)
+            if (strokeFrameView == null && queuedStrokePoints.isNotEmpty()) {
+                strokeFrameView = view
+                view.postOnAnimation(strokeFrame)
+            }
+        } else {
+            drainStrokePoints(engine)
+            if (stroke === engine) renderStrokePoints(engine, points)
+        }
+    }
+
+    private fun drainStrokePoints(engine: StrokeEngine, preview: Boolean = true) {
+        strokeFrameView?.removeCallbacks(strokeFrame)
+        strokeFrameView = null
+        if (queuedStrokePoints.isEmpty()) return
+        renderStrokePoints(engine, queuedStrokePoints, preview)
+        queuedStrokePoints.clear()
+    }
+
+    private fun renderStrokePoints(engine: StrokeEngine, points: List<InputPoint>, preview: Boolean = true) {
         try {
+            val timing = strokeTiming
+            val start = if (timing != null) System.nanoTime() else 0L
             engine.add(points)
-            flushStroke(engine)
+            val rasterEnd = if (timing != null) System.nanoTime() else 0L
+            if (preview) flushStroke(engine)
+            if (timing != null) {
+                timing.batches++
+                val raster = rasterEnd - start
+                timing.rasterTotalNs += raster
+                timing.rasterPeakNs = maxOf(timing.rasterPeakNs, raster)
+                if (preview) timing.previewPeakNs = maxOf(timing.previewPeakNs, System.nanoTime() - rasterEnd)
+            }
         } catch (e: OutOfMemoryError) {
             failStroke(engine)
         }
@@ -817,6 +877,10 @@ class StudioViewModel(
             pendingVectorStroke = null
             return
         }
+        val timing = strokeTiming
+        val penUpStart = if (timing != null) System.nanoTime() else 0L
+        drainStrokePoints(engine, preview = false)
+        if (stroke !== engine) return
         val pending = pendingVectorStroke
         pendingVectorStroke = null
         stroke = null
@@ -826,6 +890,15 @@ class StudioViewModel(
         } catch (e: OutOfMemoryError) {
             failStroke(engine)
             return
+        }
+        strokeTiming = null
+        if (timing != null) {
+            Log.d(
+                "PainterBrushTiming",
+                "brush=${timing.brushId} size=${timing.size} batches=${timing.batches}" +
+                    " rasterTotalMs=${timing.rasterTotalNs / 1e6} rasterPeakMs=${timing.rasterPeakNs / 1e6}" +
+                    " previewPeakMs=${timing.previewPeakNs / 1e6} penUpMs=${(System.nanoTime() - penUpStart) / 1e6}",
+            )
         }
         saveInputSettingsAfterStroke()
         if (strokeOnMask) {
@@ -890,6 +963,7 @@ class StudioViewModel(
      */
     private fun failStroke(engine: StrokeEngine) {
         stroke = null
+        discardStrokePoints()
         pendingVectorStroke = null
         TilePool.shared.clearFree()
         runCatching { engine.cancel() }
@@ -908,6 +982,7 @@ class StudioViewModel(
     override fun onStrokeCancel() {
         restorePenEraserMode()
         strokeDevice = null
+        discardStrokePoints()
         val engine = stroke ?: run {
             pendingVectorStroke = null
             return
@@ -918,6 +993,13 @@ class StudioViewModel(
         val layerId = doc.activeId ?: return
         if (engine.directToLayer) canvas?.invalidate(layerId, null)
         else canvas?.setStrokePreview(layerId, null, false, 1f)
+    }
+
+    private fun discardStrokePoints() {
+        strokeFrameView?.removeCallbacks(strokeFrame)
+        strokeFrameView = null
+        queuedStrokePoints.clear()
+        strokeTiming = null
     }
 
     private fun flushStroke(engine: StrokeEngine) {

@@ -128,8 +128,8 @@ SHADING = preset(
         "texture": {"mode": "canvas-fixed", "depth": 0.75, "lowerLimit": 0.35, "scale": 0.85},
         # Laid on its side the lead draws a wide, light band; held upright, a thin dark line.
         "dynamics": [
-            link("TILT", "SIZE", [(0.0, 0.3), (1.0, 1.0)]),
-            link("TILT", "FLOW", [(0.0, 1.0), (1.0, 0.45)]),
+            link("TILT", "SIZE", [(0.0, 0.22), (0.5, 0.9), (1.0, 1.0)]),
+            link("TILT", "FLOW", [(0.0, 1.0), (0.5, 0.45), (1.0, 0.3)]),
         ],
     },
     resources={"head": "asset:heads/charcoal_disk_01.png", "texture": "asset:textures/paper_rough.png"},

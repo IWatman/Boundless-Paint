@@ -133,6 +133,8 @@ CALLIGRAPHY_TILT = preset(
         "pressureToSize": curve([(0.0, 0.0), (1.0, 1.0)], 0.6),
         # The nib turns with the direction the pen leans, as a held broad nib does.
         "head": {"source": "bitmap", "aspect": 0.8, "angle": 0.0, "rotationMode": "stylus-azimuth"},
+        # A visible width change also distinguishes a leaned nib when opposite angles share its outline.
+        "dynamics": [link("TILT", "SIZE", [(0.0, 0.52), (0.5, 1.0), (1.0, 1.0)])],
         "jitter": {"size": 0.02},
     },
     resources={"head": "asset:heads/rounded_square.png"},
