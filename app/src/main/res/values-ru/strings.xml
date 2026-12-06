@@ -580,7 +580,7 @@
     <string name="stylus_palm_stylus_only">Только стилус</string>
     <string name="stylus_palm_stylus_only_hint">Палец перестаёт рисовать после первого касания пером.</string>
     <string name="stylus_palm_hover">Отсев при наведении</string>
-    <string name="stylus_palm_hover_hint">Ещё и не рисует, пока перо висит над экраном.</string>
+    <string name="stylus_palm_hover_hint">Игнорирует касания пальцем, пока перо над экраном и ещё 300 мс после.</string>
     <string name="stylus_done">Готово</string>
     <string name="stylus_calibration">Калибровка нажима</string>
     <string name="stylus_calibration_auto">Автоматический диапазон</string>

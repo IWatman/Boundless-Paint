@@ -88,6 +88,6 @@ enum class PalmRejection {
     /** Default: the finger does not draw once a pen was seen in the session ("stylus only"). */
     STYLUS_ONLY,
 
-    /** [STYLUS_ONLY], and a finger does not draw while the pen hovers and [app.painter.render.FingerGate.HOVER_REJECT_MS] after. */
+    /** Ignores finger input during hover and for [app.painter.render.FingerGate.HOVER_REJECT_MS] after. */
     HOVER_REJECT,
 }

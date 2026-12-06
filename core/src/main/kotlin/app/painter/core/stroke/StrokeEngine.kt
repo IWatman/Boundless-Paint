@@ -282,7 +282,9 @@ class StrokeEngine(
      * True when the live preview of [buffer] needs [previewTile] instead of the raw buffer tiles: the wet edge rim
      * and the adhesion alpha are applied per pixel (spec/tools/m2-brush.md §1.7).
      */
-    val previewNeedsProcessing: Boolean = wetEdges > 0f || load != null
+    // The watercolor buffer already shows the wet simulation. Apply the extra edge blur at commit,
+    // where it does not compete with pen moves for time on the input thread.
+    val previewNeedsProcessing: Boolean = (wetEdges > 0f && watercolor == null) || load != null
 
     /** Smudge kernel of [StrokeMode.BLEND] (§1.8); it samples the layer, so it needs a layer target. */
     private val smudge: SmudgeKernel? = if (mode == StrokeMode.BLEND) SmudgeKernel(

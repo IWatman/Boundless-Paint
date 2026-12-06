@@ -46,9 +46,9 @@ class FingerGateTest {
     @Test
     fun hoverRejectIgnoresTheFingerAroundPenHover() {
         val settings = StylusSettings(palm = PalmRejection.HOVER_REJECT, fingerWithStylus = FingerWithStylus.DRAW)
-        assertEquals(FingerMode.NAVIGATE, mode(settings, penSeen = false, penHovering = true))
-        assertEquals(FingerMode.NAVIGATE, mode(settings, penSeen = false, msSincePenHover = 0L))
-        assertEquals(FingerMode.NAVIGATE, mode(settings, penSeen = false, msSincePenHover = FingerGate.HOVER_REJECT_MS))
+        assertEquals(FingerMode.IGNORE, mode(settings, penSeen = false, penHovering = true))
+        assertEquals(FingerMode.IGNORE, mode(settings, penSeen = false, msSincePenHover = 0L))
+        assertEquals(FingerMode.IGNORE, mode(settings, penSeen = false, msSincePenHover = FingerGate.HOVER_REJECT_MS))
         assertEquals(FingerMode.DRAW, mode(settings, penSeen = false, msSincePenHover = FingerGate.HOVER_REJECT_MS + 1))
         assertEquals(FingerMode.DRAW, mode(settings, penSeen = false, msSincePenHover = -1L))
     }

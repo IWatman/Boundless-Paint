@@ -12,6 +12,9 @@ enum class FingerMode {
 
     /** The touch never starts a stroke: it only pans, zooms and takes part in the undo/redo taps. */
     NAVIGATE,
+
+    /** A possible palm contact while a pen hovers. */
+    IGNORE,
 }
 
 /**
@@ -21,8 +24,8 @@ enum class FingerMode {
  * A pen, a mouse and the back of the pen always draw. A finger is reduced to navigation when the palm mode
  * is [PalmRejection.STYLUS_ONLY] or the finger is set to [FingerWithStylus.NAVIGATE_ONLY] and the session has
  * already seen the pen — the stricter of the two settings wins, so the defaults (`STYLUS_ONLY` and
- * `NAVIGATE_ONLY`) mean "the finger does not draw". With [PalmRejection.HOVER_REJECT] a finger is reduced to
- * navigation while the pen hovers and [HOVER_REJECT_MS] after it left hover, even before the first pen touch.
+ * `NAVIGATE_ONLY`) mean "the finger does not draw". [PalmRejection.HOVER_REJECT] ignores touches during
+ * hover and for [HOVER_REJECT_MS] after the pen leaves hover.
  */
 object FingerGate {
 
@@ -44,7 +47,7 @@ object FingerGate {
         if (toolType != MotionEvent.TOOL_TYPE_FINGER && toolType != MotionEvent.TOOL_TYPE_UNKNOWN) {
             return FingerMode.DRAW
         }
-        if (isHoverReject(settings, penHovering, msSincePenHover)) return FingerMode.NAVIGATE
+        if (isHoverReject(settings, penHovering, msSincePenHover)) return FingerMode.IGNORE
         val fingerNavigates = settings.fingerWithStylus == FingerWithStylus.NAVIGATE_ONLY
         val stylusOnly = settings.palm == PalmRejection.STYLUS_ONLY
         return if (penSeen && (stylusOnly || fingerNavigates)) FingerMode.NAVIGATE else FingerMode.DRAW
