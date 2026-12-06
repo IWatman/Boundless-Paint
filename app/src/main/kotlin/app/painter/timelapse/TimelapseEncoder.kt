@@ -3,9 +3,9 @@ package app.painter.timelapse
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import app.painter.video.VideoEncoders
 import java.io.File
 import kotlin.math.max
 
@@ -24,6 +24,7 @@ object TimelapseEncoder {
 
     fun encode(frames: List<File>, out: File, maxSide: Int, durationSec: Int): Result {
         require(frames.isNotEmpty()) { "no timelapse frames" }
+        require(maxSide >= 2 && durationSec in 0..Int.MAX_VALUE / FPS) { "invalid timelapse export size or duration" }
         // Older recordings may contain 720px frames followed by larger frames. Use the largest source
         // for the output size so the older frames do not lower the resolution of the entire video.
         val bounds = frames.map { file ->
@@ -33,10 +34,8 @@ object TimelapseEncoder {
             options.outWidth to options.outHeight
         }.maxByOrNull { (w, h) -> w.toLong() * h } ?: error("no timelapse frames")
         val scale = maxSide.toFloat() / max(bounds.first, bounds.second)
-        var width = (bounds.first * minOf(scale, 1f)).toInt()
-        var height = (bounds.second * minOf(scale, 1f)).toInt()
-        width = (width / 2 * 2).coerceAtLeast(2)
-        height = (height / 2 * 2).coerceAtLeast(2)
+        val width = ((bounds.first * minOf(scale, 1f)).toInt() / 2 * 2).coerceAtLeast(2)
+        val height = ((bounds.second * minOf(scale, 1f)).toInt() / 2 * 2).coerceAtLeast(2)
         val targetFrames = if (durationSec > 0) durationSec * FPS else frames.size
         val sequence = buildSequence(frames.size, targetFrames)
         val bitRate = when {
@@ -44,20 +43,68 @@ object TimelapseEncoder {
             maxSide >= 1920 -> 8_000_000
             else -> 4_000_000
         }
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        val (codec, outputWidth, outputHeight) = openEncoder(width, height, maxSide, bitRate)
+        var muxer: MediaMuxer? = null
+        var success = false
+        try {
+            val writer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = writer
+            val result = writeFrames(frames, sequence, codec, writer, outputWidth, outputHeight)
+            success = true
+            return result
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            muxer?.let { runCatching { it.release() } }
+            if (!success && muxer != null) out.delete()
         }
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    }
+
+    private data class Encoding(val codec: MediaCodec, val width: Int, val height: Int)
+
+    private fun openEncoder(width: Int, height: Int, maxSide: Int, bitRate: Int): Encoding {
+        val candidates = VideoEncoders.bufferEncoders()
+        var failure: Exception? = null
+        // Try the exact source size on every eligible encoder before adapting it to a codec's alignment or minimum.
+        for (align in listOf(false, true)) {
+            for (candidate in candidates) {
+                val w = if (align) candidate.alignedWidth(width) else width
+                val h = if (align) candidate.alignedHeight(height) else height
+                if (align && w == width && h == height) continue
+                if (max(w, h) > maxSide || !candidate.supports(w, h, FPS)) continue
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, candidate.colorFormat)
+                    setInteger(MediaFormat.KEY_BIT_RATE, candidate.clampBitRate(bitRate))
+                    setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                }
+                var codec: MediaCodec? = null
+                try {
+                    codec = MediaCodec.createByCodecName(candidate.name)
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    codec.start()
+                    return Encoding(codec, w, h)
+                } catch (error: Exception) {
+                    failure = error
+                    codec?.let { runCatching { it.release() } }
+                }
+            }
+        }
+        throw IllegalStateException("No H.264 encoder could open the ${width}×${height} timelapse", failure)
+    }
+
+    private fun writeFrames(
+        frames: List<File>,
+        sequence: IntArray,
+        codec: MediaCodec,
+        muxer: MediaMuxer,
+        width: Int,
+        height: Int,
+    ): Result {
         var track = -1
         var muxerStarted = false
         val info = MediaCodec.BufferInfo()
         try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.start()
             val yuv = YuvFrame(width, height)
             var frameIndex = 0
             var inputDone = false
@@ -119,10 +166,7 @@ object TimelapseEncoder {
             muxerStarted = false
             return Result(width, height, sequence.size)
         } finally {
-            runCatching { codec.stop() }
-            codec.release()
             if (muxerStarted) runCatching { muxer.stop() }
-            muxer.release()
         }
     }
 

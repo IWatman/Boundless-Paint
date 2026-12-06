@@ -148,7 +148,7 @@ object AudioMix {
         bitRate: Int = BIT_RATE,
     ): String {
         val text = buildString {
-            append("v1|").append(durationTicks).append('|').append(sampleRate).append('|').append(bitRate)
+            append("v2|").append(durationTicks).append('|').append(sampleRate).append('|').append(bitRate)
             append("|track:").append(audio.volume).append(',').append(audio.masterVolume).append(',')
                 .append(audio.muted)
             val ordered = audio.clips.sortedWith(compareBy({ it.startTick }, { it.id }))

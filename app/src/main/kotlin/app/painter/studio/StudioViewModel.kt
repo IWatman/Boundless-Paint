@@ -338,6 +338,7 @@ class StudioViewModel(
         maxBytes = (Runtime.getRuntime().maxMemory() / 4).coerceIn(64L shl 20, 192L shl 20),
     )
     private var canvas: CanvasView? = null
+    private var canvasStateJob: Job? = null
     private var stroke: StrokeEngine? = null
     private var dirtySinceSave = false
     private var editRevision = 0L
@@ -671,19 +672,31 @@ class StudioViewModel(
     fun deleteProject(id: String) = storeOp { store.delete(id) }
 
     private fun storeOp(op: () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) { ioLock.withLock { op() }; refreshProjects() }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                ioLock.withLock { op() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("Painter", "Project operation failed", failure)
+                saveError.value = uiString(R.string.project_operation_failed)
+            }
+            refreshProjects()
+        }
     }
 
     // ---- canvas ----
 
     fun attachCanvas(view: CanvasView) {
+        if (canvas === view) return
+        canvas?.let(::detachCanvas)
         canvas = view
         view.inputListener = this
         view.stylusSettings = _stylusSettings.value
         view.doubleTapFits = _state.value.doubleTapFits
         view.setLightBackground(_state.value.lightBackground)
         view.setDocument(doc)
-        viewModelScope.launch {
+        canvasStateJob = viewModelScope.launch {
             view.viewState.collect { vs ->
                 _state.update {
                     it.copy(
@@ -697,7 +710,11 @@ class StudioViewModel(
 
     fun detachCanvas(view: CanvasView) {
         if (canvas === view) {
-            if (strokeFrameView === view) stroke?.let { drainStrokePoints(it) }
+            view.cancelInput()
+            if (stroke != null) onStrokeCancel()
+            view.inputListener = null
+            canvasStateJob?.cancel()
+            canvasStateJob = null
             canvas = null
         }
     }
@@ -4959,7 +4976,8 @@ class StudioViewModel(
         val height = doc.height
         val alphaLock = layer.alphaLock
         setFilterBusy(true)
-        viewModelScope.launch {
+        // Main.immediate can run a very fast worker's completion inside the action that started it.
+        viewModelScope.launch(Dispatchers.Main) {
             val patch = try {
                 withContext(Dispatchers.Default) { render() }
             } catch (e: CancellationException) {

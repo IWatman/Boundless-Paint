@@ -11,6 +11,7 @@ import app.painter.core.doc.VideoAudio
 import app.painter.core.video.AudioMix
 import app.painter.core.video.AudioSource
 import app.painter.video.VideoExportCancelled
+import app.painter.video.finishTrackAt
 import kotlinx.coroutines.CancellationException
 import java.io.BufferedOutputStream
 import java.io.File
@@ -423,6 +424,7 @@ object AudioMixer {
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         val info = MediaCodec.BufferInfo()
+        val endUs = totalFrames * 1_000_000L / AudioMix.SAMPLE_RATE
         val mixed = FloatArray(CHUNK_FRAMES * AudioMix.CHANNELS)
         val pcm = ByteArray(CHUNK_FRAMES * AudioMix.CHANNELS * 2)
         try {
@@ -435,6 +437,7 @@ object AudioMixer {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             encoder.start()
             var trackIndex = -1
+            var sampleWritten = false
             var inputDone = false
             var outputDone = false
             var frame = 0L
@@ -453,14 +456,20 @@ object AudioMixer {
                         continue
                     }
                     if (result < 0) continue
+                    val endOfStream = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     val buffer = encoder.getOutputBuffer(result)
-                    if (buffer != null && info.size > 0 && muxerStarted) {
+                    if (buffer != null && info.size > 0 && muxerStarted &&
+                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 &&
+                        info.presentationTimeUs < endUs
+                    ) {
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
+                        info.flags = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
                         muxer.writeSampleData(trackIndex, buffer, info)
+                        sampleWritten = true
                     }
                     encoder.releaseOutputBuffer(result, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    if (endOfStream) outputDone = true
                 }
             }
 
@@ -504,7 +513,7 @@ object AudioMixer {
                                 index,
                                 0,
                                 0,
-                                totalFrames * 1_000_000L / AudioMix.SAMPLE_RATE,
+                                endUs,
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                             )
                             inputDone = true
@@ -513,7 +522,8 @@ object AudioMixer {
                 }
                 drain()
             }
-            if (!muxerStarted) throw AudioMixFailure(null, AudioMixFailure.Kind.ENCODE_FAILED, "no audio track")
+            if (!sampleWritten) throw AudioMixFailure(null, AudioMixFailure.Kind.ENCODE_FAILED, "no audio samples")
+            muxer.finishTrackAt(trackIndex, endUs)
             muxer.stop()
             muxerStarted = false
         } catch (failure: AudioMixFailure) {

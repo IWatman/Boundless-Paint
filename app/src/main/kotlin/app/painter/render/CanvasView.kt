@@ -206,6 +206,9 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean = router.onTouchEvent(event)
 
+    /** Cancels any gesture still in progress when the studio releases this view. */
+    fun cancelInput() = router.reset()
+
     /**
      * Pen-in-the-air events (hover and pen buttons) taken from the activity before Compose dispatches them:
      * Compose hands an embedded view only some hover events, and Android 14 drops the hover
