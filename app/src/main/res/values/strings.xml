@@ -53,20 +53,11 @@
     <string name="layer_lock">Lock layer</string>
     <string name="layer_locked">Locked</string>
     <string name="color_tag">Color tag</string>
-    <string name="tag_none">None</string>
-    <string name="tag_red">Red</string>
-    <string name="tag_orange">Orange</string>
-    <string name="tag_yellow">Yellow</string>
-    <string name="tag_green">Green</string>
-    <string name="tag_blue">Blue</string>
-    <string name="tag_violet">Violet</string>
-    <string name="tag_gray">Gray</string>
     <string name="group_layers">Group</string>
     <string name="ungroup_layers">Ungroup</string>
     <string name="group_default_name">Group %1$d</string>
     <string name="group_expand">Expand group</string>
     <string name="group_collapse">Collapse group</string>
-    <string name="add_mask">Add mask</string>
     <string name="mask_reveal_all">Reveal all</string>
     <string name="mask_hide_all">Hide all</string>
     <string name="mask_from_alpha">From layer alpha</string>
@@ -79,8 +70,6 @@
     <string name="mask_thumbnail">Mask</string>
     <string name="set_reference">Set as reference</string>
     <string name="clear_reference">Clear reference</string>
-    <string name="reference">Reference</string>
-    <string name="layer_active_mask">Editing the mask</string>
     <string name="red">Red</string>
     <string name="green">Green</string>
     <string name="blue">Blue</string>
@@ -216,7 +205,6 @@
     <string name="brush_editor_harmony_curvy">Curvy</string>
     <string name="brush_editor_harmony_grid">Grid</string>
     <string name="brush_editor_double_body_color">Body color</string>
-    <string name="brush_editor_double_brush_color">Brush color</string>
     <string name="brush_editor_double_shadow_color">Shadow color</string>
     <string name="brush_editor_double_shadow_size">Shadow size</string>
     <string name="brush_editor_double_distance">Shadow distance</string>
@@ -285,7 +273,7 @@
     <string name="transparent_background">Transparent background</string>
     <string name="filters">Filters</string>
     <string name="filter_layer">New filter layer…</string>
-    <string name="tool_liquify">Liquify</string>
+    <string name="tool_liquify">Liquefy</string>
     <string name="tool_text">Text</string>
     <string name="canvas_crop">Crop canvas</string>
     <string name="canvas_resize">Canvas size</string>
@@ -680,7 +668,6 @@
     <string name="adjust_luminance_only">Luminance only</string>
     <string name="adjust_tint_color">Tint color</string>
     <string name="adjust_color">Color</string>
-    <string name="adjust_hex_color">Hex color (RRGGBB)</string>
     <string name="adjust_kind_brightness_contrast">Brightness/Contrast</string>
     <string name="adjust_kind_exposure">Exposure</string>
     <string name="adjust_kind_hue_saturation">Hue/Saturation</string>
@@ -754,8 +741,6 @@
     <string name="video_convert_message">Frame count: %1$d. The animation becomes a 60 fps timeline; each frame keeps its duration. Video mode is one-way in the UI; the frame layers are kept.</string>
     <string name="video_convert_pingpong">Ping-pong is expanded into a linear sequence.</string>
     <string name="video_convert_confirm">Convert</string>
-    <string name="video_play_unavailable">Playback is not available yet</string>
-    <string name="video_readonly_note">Read-only timeline. Playback, editing and export arrive in later updates.</string>
     <string name="video_time">%1$s / %2$s</string>
     <string name="video_scrub">Timeline playhead</string>
     <string name="video_clip_accessible">%1$s, %2$s</string>
@@ -773,7 +758,10 @@
     <string name="video_export_action">Export MP4…</string>
     <string name="video_export_title">Export video</string>
     <string name="video_export_duration">Duration: %1$s</string>
-    <string name="video_export_frames">%1$d frames at %2$d fps</string>
+    <plurals name="video_export_frames">
+        <item quantity="one">%1$d frame at %2$d fps</item>
+        <item quantity="other">%1$d frames at %2$d fps</item>
+    </plurals>
     <string name="video_export_format">Format: MP4 · H.264 + AAC</string>
     <string name="video_export_audio_note">Audio is mixed at 48 kHz stereo; the master volume applies. Audio beyond the video end is cut.</string>
     <string name="video_export_quality">Resolution</string>
@@ -784,8 +772,8 @@
     <string name="video_export_encoder_reason">the encoder does not support %1$s at %2$d fps</string>
     <string name="video_export_encoder_reason_4k">the encoder does not support 4K at 60 or 30 fps</string>
     <string name="video_export_memory_reason">not enough memory: the 4K working set needs about %1$s and the device has a %2$s large heap</string>
-    <string name="video_export_layer_limit">At %1$s this device fits %2$d layers with a %3$s layer budget (40%% of the large heap); the timeline references %4$d frame layers. Frames are layers, so a 4K canvas cannot hold this timeline. The current canvas can still be exported.</string>
-    <string name="video_export_layer_limit_canvas">This canvas fits %1$d layers; the timeline references %2$d frame layers. Frames are layers, so reduce the frame count or the canvas size.</string>
+    <string name="video_export_layer_limit">Layer limit at %1$s is %2$d. Available memory for layers is %3$s (40%% of the large heap). The timeline needs %4$d. Each frame uses a layer, so 4K exceeds this limit. You can still export the current canvas.</string>
+    <string name="video_export_layer_limit_canvas">Layer limit for this canvas is %1$d. The timeline needs %2$d. Each frame uses a layer. Reduce the frame count or canvas size.</string>
     <string name="video_export_size_reason">the canvas size cannot be scaled to this resolution</string>
     <string name="video_export_no_encoder">No H.264 encoder on this device can export video.</string>
     <string name="video_export_no_frames">Add at least one clip before exporting.</string>
@@ -793,7 +781,7 @@
     <string name="video_export_phase_preparing">Preparing export</string>
     <string name="video_export_phase_rendering">Rendering frames</string>
     <string name="video_export_phase_writing">Writing file</string>
-    <string name="video_export_progress">%1$d / %2$d frames (%3$d%%)</string>
+    <string name="video_export_progress">Frames %1$d / %2$d (%3$d%%)</string>
     <string name="video_export_elapsed">Elapsed: %1$s</string>
     <string name="video_export_cancelling">Cancelling…</string>
     <string name="video_export_cancelled">Export cancelled</string>
@@ -931,7 +919,7 @@
     <string name="video_audio_preview_unavailable">Sound preview is not available on this device; export still includes audio.</string>
     <string name="video_audio_permission_denied">Microphone permission is required to record. You can still import audio.</string>
     <string name="video_audio_unsupported_codec">Audio codec %1$s is not supported.</string>
-    <string name="video_audio_channels">%1$s has %2$d channels; only mono and stereo are supported.</string>
+    <string name="video_audio_channels">Channel count for %1$s is %2$d. Only mono and stereo are supported.</string>
     <string name="video_audio_no_track">The selected file has no audio track.</string>
     <string name="video_audio_unreadable">The selected audio file cannot be read.</string>
     <string name="video_audio_import_failed">Audio import failed: %1$s</string>

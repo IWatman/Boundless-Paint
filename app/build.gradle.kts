@@ -7,7 +7,7 @@ plugins {
 }
 
 // Single version source; CI passes -PappVersion=<tag without v>.
-val appVersion = (findProperty("appVersion") as String?) ?: "0.6.5"
+val appVersion = (findProperty("appVersion") as String?) ?: "0.6.6"
 val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (major, minor, patch) ->
     major * 10000 + minor * 100 + patch
 }
@@ -24,12 +24,12 @@ val keystoreProperties: Properties? = if (keystorePropertiesFile.isFile) {
 
 android {
     namespace = "app.painter"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.painter"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
         buildConfigField("String", "UPDATE_REPO", "\"IWatman/Boundless-Paint\"")
@@ -75,8 +75,8 @@ android {
 }
 
 dependencies {
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

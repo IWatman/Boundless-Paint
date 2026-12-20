@@ -1,6 +1,7 @@
 package app.painter.core.stroke
 
 import app.painter.core.doc.Document
+import app.painter.core.raster.Half
 import app.painter.core.raster.TileGrid
 import app.painter.core.stroke.StrokeTestKit.alpha
 import app.painter.core.stroke.StrokeTestKit.assertGridsEqual
@@ -126,6 +127,167 @@ class WatercolorTest {
         val b = render(params, points)
         assertTrue(alpha(a, 100, 100) > 0f, "the stroke must commit pigment at its middle")
         assertGridsEqual(a, b, "watercolor: two runs of the same stroke")
+    }
+
+    @Test
+    fun frameClockDoesNotChangePigmentAcrossSeams() {
+        val params = BrushParams(size = 80f, special = WatercolorParams(), effects = EffectParams(wetEdges = 0.4f))
+        val points = (0..35).map { InputPoint(190f + it * 5, 252f, timeMs = it * 8L) }
+        fun paint(frame: Boolean): TileGrid {
+            val doc = Document.create(512, 512)
+            val e = engine(doc, params, ctx = StrokeContext(threads = 1, seed = 4L),
+                options = StrokeOptions(frameWatercolor = frame))
+            e.begin(points.first())
+            for (i in 1 until points.size) {
+                e.add(listOf(points[i]))
+                if (frame && i % 2 == 0) e.paintWatercolorFrame()
+            }
+            if (frame) {
+                repeat(6) { e.paintWatercolorFrame() }
+                assertTrue(!e.paintWatercolorFrame())
+                assertTrue(alpha(e.buffer, 256, 252) > 0f)
+            }
+            assertNotNull(e.endPatch())
+            return doc.activeRaster!!.pixels
+        }
+        assertGridsEqual(paint(false), paint(true), "frame timing must not change the final pixels")
+    }
+
+    @Test
+    fun dryWorkerNeverPublishesPixelsAndNextStrokeCanBegin() {
+        val params = BrushParams(size = 44f, special = WatercolorParams())
+        val doc = Document.create(200, 200)
+        fun start(y: Float) = drawOpen(engine(doc, params, options = StrokeOptions(frameWatercolor = true)),
+            line(30f, y, 170f, y, 4f))
+        val first = start(90f)
+        val task = first.startDrying()
+        val worker = Thread(task).apply { start() }
+        val second = start(100f)
+        worker.join()
+        assertTrue(doc.activeRaster!!.pixels.keys().isEmpty())
+        assertNotNull(first.publishDryStroke())
+        assertNotNull(second.endPatch())
+        val reference = Document.create(200, 200)
+        for (y in listOf(90f, 100f)) {
+            drawOpen(engine(reference, params), line(30f, y, 170f, y, 4f)).end()
+        }
+        assertGridsEqual(reference.activeRaster!!.pixels, doc.activeRaster!!.pixels, "drying order")
+    }
+
+    @Test
+    fun largeDabsRespectSelectionAndKeepSerialOrderAcrossWorkers() {
+        val clip = app.painter.core.raster.MaskGrid(705, 501)
+        clip.getOrCreate(0, 0).fill(-1)
+        clip.getOrCreate(1, 0).fill(85)
+        clip.getOrCreate(1, 1).fill(-1)
+        val serial = WetSimulation(WatercolorParams(), 705, 501, clip)
+        val parallel = WetSimulation(WatercolorParams(), 705, 501, clip, TileScheduler.shared(4))
+        for (sim in listOf(serial, parallel)) {
+            sim.deposit(dab(320f, 230f, 500f))
+            assertTrue(sim.allKeys().size == 3)
+            assertTrue(sim.waterAt(215, 310) == 0f)
+            sim.deposit(dab(340f, 240f, 410f).also { it[0].r = 1f })
+            sim.tick()
+        }
+        val a = ShortArray(WetPreview.SHORTS)
+        val b = ShortArray(WetPreview.SHORTS)
+        assertTrue(serial.allKeys() == parallel.allKeys())
+        for (key in serial.allKeys()) {
+            serial.pack(key, a)
+            parallel.pack(key, b)
+            assertTrue(a.contentEquals(b))
+        }
+    }
+
+    @Test
+    fun packedWetPreviewOverwritesReusedBuffersAtSeamsAndOddCanvasEdges() {
+        val sim = WetSimulation(WatercolorParams(), 401, 317)
+        sim.deposit(dab(254f, 260f, 350f))
+        val data = ShortArray(WetPreview.SHORTS)
+        val sample = FloatArray(4)
+        repeat(3) {
+            for (key in sim.allKeys()) {
+                data.fill(1234)
+                sim.pack(key, data)
+                for (y in 0 until WetPreview.HEIGHT) for (x in 0 until WetPreview.HEIGHT) {
+                    val px = key.tx * 256 + 2 * (x - 1)
+                    val py = key.ty * 256 + 2 * (y - 1)
+                    sim.pigmentAt(px, py, sample)
+                    val row = y * WetPreview.WIDTH * 4
+                    for (ch in 0..3) {
+                        assertTrue(data[row + x * 4 + ch] == Half.fromFloat(sample[ch]))
+                    }
+                    if (px !in 0..400 || py !in 0..316) {
+                        assertTrue(data[row + WetPreview.HEIGHT * 4 + x] == Half.fromFloat(0.5f))
+                    }
+                }
+            }
+            sim.tick()
+        }
+    }
+
+    @Test
+    fun longStrokeRetainsPigmentButBoundsWetWorkingSet() {
+        val sim = WetSimulation(WatercolorParams(), 68 * 256, 256)
+        repeat(68) { sim.deposit(dab(128f + it * 256f, 128f, 10f)) }
+        assertTrue(sim.liveTileCount <= 64)
+        assertTrue(sim.waterAt(128, 128) == 0f)
+        val out = FloatArray(4)
+        sim.pigmentAt(128, 128, out)
+        assertTrue(out[3] > 0f)
+        sim.deposit(dab(128f, 128f, 10f))
+        sim.tick()
+        assertTrue(sim.waterAt(128, 128) > 0f, "a fresh dab reactivates an evicted tile")
+        assertTrue(sim.liveTileCount <= 64)
+    }
+
+    @Test
+    fun parallelWetWashMatchesReleasedPixels() {
+        val file = java.io.File("../app/src/main/assets/brushes/presets/watercolor/wet_wash.json")
+        val params = app.painter.core.io.BrushIO.decode(file.readText()).params
+        val doc = Document.create(1700, 1200)
+        val e = engine(doc, params, ctx = StrokeContext(threads = 3, seed = 1),
+            options = StrokeOptions(frameWatercolor = true), color = app.painter.core.color.Rgba(0.1f, 0.2f, 0.8f))
+        for (i in 0..60) {
+            val point = InputPoint(190f + i * 20f, 600f + 70f * sin(i / 9f), timeMs = i * 8L, isStylus = true)
+            if (i == 0) e.begin(point) else e.add(listOf(point))
+            if (i % 2 == 0) e.paintWatercolorFrame()
+        }
+        e.end()
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val grid = doc.activeRaster!!.pixels
+        val a = ShortArray(256 * 256 * 4)
+        val buf = java.nio.ByteBuffer.allocate(a.size * 2)
+        for (y in 0 until grid.tilesY) for (x in 0 until grid.tilesX) {
+            val tile = grid.get(x, y)
+            if (tile == null) a.fill(0) else tile.copyHalvesTo(a)
+            buf.asShortBuffer().put(a)
+            md.update(buf.array())
+        }
+        // RGBA16F bytes recorded before the frame scheduling and simulation changes.
+        kotlin.test.assertEquals("0c8d2e0226852c32d7cdc74d64a9f7f580971ddb8c71b9f6ae05c053d81d3af9",
+            java.util.HexFormat.of().formatHex(md.digest()))
+    }
+
+    @Test
+    fun tipPredictionExpiresAndNeverChangesStoredPointsOrPaint() {
+        val params = BrushParams(size = 64f, special = WatercolorParams())
+        fun draw(predict: Boolean): TileGrid {
+            val doc = Document.create(200, 200)
+            val e = engine(doc, params, options = StrokeOptions(frameWatercolor = true))
+            e.begin(InputPoint(50f, 60f, isStylus = true))
+            val p = InputPoint(72f, 60f, isStylus = true, timeMs = 8)
+            val forecast = p.copy(x = 190f, predicted = true, timeMs = 16)
+            e.add(if (predict) listOf(p, forecast) else listOf(p))
+            val tip = assertNotNull(e.takeWetTip())
+            if (predict) assertTrue(tip.x > p.x && tip.x <= p.x + 12f)
+            assertTrue(assertNotNull(e.takeWetTip()).x == p.x)
+            assertTrue(e.recordedPoints().none { it.predicted })
+            e.end()
+            assertTrue(e.takeWetTip() == null)
+            return doc.activeRaster!!.pixels
+        }
+        assertGridsEqual(draw(false), draw(true), "predicted paint must be transient")
     }
 
     /** Draws [points] with [params] on a fresh [size]² document and returns the pixels of the layer. */

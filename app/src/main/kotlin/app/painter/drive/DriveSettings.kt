@@ -1,6 +1,7 @@
 package app.painter.drive
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * Persists the linked account and the last sync time in a private preferences file. Access tokens live only in
@@ -16,13 +17,13 @@ class DriveSettings(context: Context) : DrivePreferences {
             return DriveAccount(email, prefs.getString(KEY_NAME, null))
         }
         set(value) {
-            val edit = prefs.edit()
-            if (value == null) {
-                edit.remove(KEY_EMAIL).remove(KEY_NAME)
-            } else {
-                edit.putString(KEY_EMAIL, value.email).putString(KEY_NAME, value.displayName)
+            prefs.edit {
+                if (value == null) {
+                    remove(KEY_EMAIL).remove(KEY_NAME)
+                } else {
+                    putString(KEY_EMAIL, value.email).putString(KEY_NAME, value.displayName)
+                }
             }
-            edit.apply()
         }
 
     override var folders: DriveFolders?
@@ -33,39 +34,39 @@ class DriveSettings(context: Context) : DrivePreferences {
             return DriveFolders(root, projects, drawings)
         }
         set(value) {
-            val edit = prefs.edit()
-            if (value == null) {
-                edit.remove(KEY_ROOT_FOLDER).remove(KEY_PROJECTS_FOLDER).remove(KEY_DRAWINGS_FOLDER)
-            } else {
-                edit.putString(KEY_ROOT_FOLDER, value.rootId)
-                    .putString(KEY_PROJECTS_FOLDER, value.projectsId)
-                    .putString(KEY_DRAWINGS_FOLDER, value.drawingsId)
+            prefs.edit {
+                if (value == null) {
+                    remove(KEY_ROOT_FOLDER).remove(KEY_PROJECTS_FOLDER).remove(KEY_DRAWINGS_FOLDER)
+                } else {
+                    putString(KEY_ROOT_FOLDER, value.rootId)
+                        .putString(KEY_PROJECTS_FOLDER, value.projectsId)
+                        .putString(KEY_DRAWINGS_FOLDER, value.drawingsId)
+                }
             }
-            edit.apply()
         }
 
     override var lastSyncMs: Long
         get() = prefs.getLong(KEY_LAST_SYNC, 0L)
         set(value) {
-            prefs.edit().putLong(KEY_LAST_SYNC, value).apply()
+            prefs.edit { putLong(KEY_LAST_SYNC, value) }
         }
 
     override var autoSync: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SYNC, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_AUTO_SYNC, value).apply()
+            prefs.edit { putBoolean(KEY_AUTO_SYNC, value) }
         }
 
     /** Clears the link but keeps the auto-sync preference, which is not tied to one account. */
     override fun clear() {
-        prefs.edit()
-            .remove(KEY_EMAIL)
-            .remove(KEY_NAME)
-            .remove(KEY_ROOT_FOLDER)
-            .remove(KEY_PROJECTS_FOLDER)
-            .remove(KEY_DRAWINGS_FOLDER)
-            .remove(KEY_LAST_SYNC)
-            .apply()
+        prefs.edit {
+            remove(KEY_EMAIL)
+            remove(KEY_NAME)
+            remove(KEY_ROOT_FOLDER)
+            remove(KEY_PROJECTS_FOLDER)
+            remove(KEY_DRAWINGS_FOLDER)
+            remove(KEY_LAST_SYNC)
+        }
     }
 
     private companion object {

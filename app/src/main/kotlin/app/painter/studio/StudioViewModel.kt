@@ -236,6 +236,7 @@ import app.painter.ui.studio.VideoTrackUi
 import app.painter.ui.studio.VideoUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -327,7 +328,36 @@ class StudioViewModel(
     /** Pen buttons, finger rule, palm mode and pressure curve preset of the session. */
     val stylusSettings: StateFlow<StylusSettings> = _stylusSettings
 
+    // A document read on Main is an ordering barrier for tools, saves, undo and layer changes.
+    // The next independent watercolor stroke may collect samples against the same target meanwhile.
     private var doc: Document = Document.create(1, 1)
+        get() {
+            if (drying != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) publishDrying()
+            return field
+        }
+
+    private class Drying(val document: Document, val engine: StrokeEngine)
+    @Volatile private var drying: Drying? = null
+
+    private fun publishDrying() {
+        val job = drying ?: return
+        drying = null
+        val patch = try {
+            (job.engine.publishDryStroke() as? StrokeCommit.Pixels)?.patch
+        } catch (_: OutOfMemoryError) {
+            TilePool.shared.clearFree()
+            job.engine.cancel()
+            saveError.value = uiString(R.string.stroke_out_of_memory)
+            null
+        }
+        canvas?.publishDryPreview(patch)
+        if (patch != null) {
+            history.push(TilePatchCommand(patch))
+        } else {
+            _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+        }
+    }
+
     /** Guides, symmetry and grid settings of [doc]; symmetry is view state, so it is never undone. */
     private var guides: GuideState = GuideState()
     /**
@@ -337,7 +367,9 @@ class StudioViewModel(
     private val history = History(
         maxBytes = (Runtime.getRuntime().maxMemory() / 4).coerceIn(64L shl 20, 192L shl 20),
     )
-    private var canvas: CanvasView? = null
+    // The view hierarchy owns the surface. The ViewModel survives an Activity recreation.
+    private var canvasRef: java.lang.ref.WeakReference<CanvasView>? = null
+    private val canvas: CanvasView? get() = canvasRef?.get()
     private var canvasStateJob: Job? = null
     private var stroke: StrokeEngine? = null
     private var dirtySinceSave = false
@@ -690,14 +722,15 @@ class StudioViewModel(
     fun attachCanvas(view: CanvasView) {
         if (canvas === view) return
         canvas?.let(::detachCanvas)
-        canvas = view
+        canvasRef = java.lang.ref.WeakReference(view)
         view.inputListener = this
         view.stylusSettings = _stylusSettings.value
         view.doubleTapFits = _state.value.doubleTapFits
         view.setLightBackground(_state.value.lightBackground)
         view.setDocument(doc)
+        val viewState = view.viewState
         canvasStateJob = viewModelScope.launch {
-            view.viewState.collect { vs ->
+            viewState.collect { vs ->
                 _state.update {
                     it.copy(
                         viewZoom = vs.zoom,
@@ -715,7 +748,8 @@ class StudioViewModel(
             view.inputListener = null
             canvasStateJob?.cancel()
             canvasStateJob = null
-            canvas = null
+            discardStrokePoints()
+            canvasRef = null
         }
     }
 
@@ -731,6 +765,10 @@ class StudioViewModel(
         // The back of the pen (TOOL_TYPE_ERASER) erases with the erase brush for this stroke only (§4.3);
         // the previous mode comes back in onStrokeEnd/onStrokeCancel, also when the stroke is dropped.
         if (penEraser) enterPenEraserMode()
+        val params = currentParams()
+        val nextWet = !penEraser && _state.value.mode == BrushModeUi.PAINT && _state.value.tool != ToolUi.CLONE &&
+            params.special is WatercolorParams && !params.buildup && params.paint.mixIn == 0f && params.paint.dilution == 0f
+        val doc = (if (nextWet) drying?.document else null) ?: this.doc
         val node = doc.activeNode ?: return
         if (!node.visible || node.effectivelyLocked) return
         val maskTarget = doc.activeTarget == EditTarget.MASK && node.mask != null
@@ -774,7 +812,7 @@ class StudioViewModel(
         val stages = guides.buildStages(SnapContext(screenToDoc = 1f / zoom, brushSize = s.brushSize))
         val engine = StrokeEngine(
             doc, target, brush, brushes.resources(brush), s.color, mode, ctx,
-            StrokeOptions(stages = stages, copies = copies, clip = doc.selection.coverageOrNull()),
+            StrokeOptions(stages = stages, copies = copies, clip = doc.selection.coverageOrNull(), frameWatercolor = layer != null),
         )
         stroke = engine
         strokeOnMask = layer == null
@@ -810,7 +848,7 @@ class StudioViewModel(
                 // Wet edges and adhesion (§1.7) are per pixel: upload the processed preview, not the raw buffer.
                 if (engine.previewNeedsProcessing) engine::previewTile else null,
             )
-            canvas?.invalidateStroke(engine.takeDirty())
+            if (engine.frameWatercolor) scheduleStrokeFrame() else canvas?.invalidateStroke(engine.takeDirty())
         }
     }
 
@@ -840,21 +878,37 @@ class StudioViewModel(
         var rasterTotalNs = 0L
     }
     private var strokeTiming: BrushTiming? = null
-    private var strokeFrameView: CanvasView? = null
+    private var strokeFramePosted = false
     private val strokeFrame = Runnable {
-        strokeFrameView = null
-        stroke?.let(::drainStrokePoints)
+        strokeFramePosted = false
+        val engine = stroke ?: return@Runnable
+        if (engine.frameWatercolor) {
+            try {
+                val more = canvas?.showWatercolor(engine) == true
+                if (more) scheduleStrokeFrame()
+            } catch (_: OutOfMemoryError) {
+                failStroke(engine)
+            }
+        } else drainStrokePoints(engine)
+    }
+
+    private fun scheduleStrokeFrame() {
+        val view = canvas ?: return
+        if (!strokeFramePosted) {
+            strokeFramePosted = true
+            view.postOnAnimation(strokeFrame)
+        }
     }
 
     override fun onStrokeMove(points: List<InputPoint>) {
         val engine = stroke ?: return
         val view = canvas
-        if (view != null && strokeBatchAtVsync && !strokeOnMask) {
+        if (engine.frameWatercolor) {
+            renderStrokePoints(engine, points, preview = false)
+            if (stroke === engine) scheduleStrokeFrame()
+        } else if (view != null && strokeBatchAtVsync && !strokeOnMask) {
             for (point in points) if (!point.predicted) queuedStrokePoints.add(point)
-            if (strokeFrameView == null && queuedStrokePoints.isNotEmpty()) {
-                strokeFrameView = view
-                view.postOnAnimation(strokeFrame)
-            }
+            if (queuedStrokePoints.isNotEmpty()) scheduleStrokeFrame()
         } else {
             drainStrokePoints(engine)
             if (stroke === engine) renderStrokePoints(engine, points)
@@ -862,8 +916,8 @@ class StudioViewModel(
     }
 
     private fun drainStrokePoints(engine: StrokeEngine, preview: Boolean = true) {
-        strokeFrameView?.removeCallbacks(strokeFrame)
-        strokeFrameView = null
+        if (strokeFramePosted) canvas?.removeCallbacks(strokeFrame)
+        strokeFramePosted = false
         if (queuedStrokePoints.isEmpty()) return
         renderStrokePoints(engine, queuedStrokePoints, preview)
         queuedStrokePoints.clear()
@@ -901,8 +955,24 @@ class StudioViewModel(
         val pending = pendingVectorStroke
         pendingVectorStroke = null
         stroke = null
-        val layerId = doc.activeId ?: return
+        val document = doc
+        val layerId = document.activeId ?: return
         val commit = try {
+            if (engine.frameWatercolor && pending == null && !strokeOnMask) {
+                val task = engine.startDrying { canvas?.showWatercolor(engine) }
+                canvas?.freezePreview()
+                val job = Drying(document, engine)
+                drying = job
+                strokeTiming = null
+                Dispatchers.Default.asExecutor().execute {
+                    task.run()
+                    viewModelScope.launch { if (drying === job) publishDrying() }
+                }
+                _state.update { it.copy(canUndo = true, canRedo = false) }
+                saveInputSettingsAfterStroke()
+                rememberColor(_state.value.color)
+                return
+            }
             engine.end()
         } catch (e: OutOfMemoryError) {
             failStroke(engine)
@@ -1013,8 +1083,8 @@ class StudioViewModel(
     }
 
     private fun discardStrokePoints() {
-        strokeFrameView?.removeCallbacks(strokeFrame)
-        strokeFrameView = null
+        if (strokeFramePosted) canvas?.removeCallbacks(strokeFrame)
+        strokeFramePosted = false
         queuedStrokePoints.clear()
         strokeTiming = null
     }
@@ -2886,6 +2956,7 @@ class StudioViewModel(
     // ---- history ----
 
     override fun undo() {
+        publishDrying()
         if (videoExportBusy || filterBusy) return
         if (liquify?.session?.touched?.isNotEmpty() == true) {
             finishLiquify(commit = false)
@@ -2907,6 +2978,7 @@ class StudioViewModel(
     }
 
     override fun redo() {
+        publishDrying()
         if (videoExportBusy || filterBusy) return
         if (liquify?.session?.touched?.isNotEmpty() == true) return
         stopVideoPlayback(restoreEditingFrame = true)
@@ -5260,6 +5332,7 @@ class StudioViewModel(
 
     /** Commits the interactive tools so their pixels are part of the document before it is written. */
     private fun commitDocumentEdits() {
+        publishDrying()
         commitPendingOpacity()
         adjustSession?.let { commitAdjust(it.first) }
         if (_state.value.animation?.playing == true) stopAnimationPlayback()
@@ -5415,6 +5488,7 @@ class StudioViewModel(
     }
 
     override fun exportPsd() {
+        publishDrying()
         psdRequest.value = true
     }
 
@@ -5439,6 +5513,7 @@ class StudioViewModel(
     }
 
     override fun startExport(options: ExportOptions) {
+        publishDrying()
         pendingExport = options
         exportOptions.value = null
         exportRequest.value = true
@@ -6389,6 +6464,8 @@ class StudioViewModel(
 
     /** Releases the microphone and the audio player so a finishing ViewModel leaves no device handle open. */
     override fun onCleared() {
+        publishDrying()
+        canvas?.let(::detachCanvas)
         audioRecordJob?.cancel()
         audioRecordJob = null
         audioRecorder?.release()

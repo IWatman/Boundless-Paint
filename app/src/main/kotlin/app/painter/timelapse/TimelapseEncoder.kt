@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import androidx.core.graphics.scale
 import app.painter.video.VideoEncoders
 import java.io.File
 import kotlin.math.max
@@ -118,7 +119,7 @@ object TimelapseEncoder {
                         val file = frames[sequence[frameIndex]]
                         val src = BitmapFactory.decodeFile(file.path) ?: error("cannot decode timelapse frame: ${file.name}")
                         val scaled = if (src.width == width && src.height == height) src
-                        else Bitmap.createScaledBitmap(src, width, height, true).also { if (it !== src) src.recycle() }
+                        else src.scale(width, height, filter = true).also { if (it !== src) src.recycle() }
                         try {
                             yuv.fill(codec, inIndex, scaled)
                         } finally {

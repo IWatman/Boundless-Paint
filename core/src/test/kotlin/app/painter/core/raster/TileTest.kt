@@ -7,6 +7,21 @@ import kotlin.test.assertTrue
 
 class TileTest {
     @Test
+    fun halfRoundsBothSidesOfEveryFiniteMidpoint() {
+        for (lo in 0..0x7bff) {
+            val left = Half.toFloat(lo.toShort())
+            val right = if (lo == 0x7bff) 65536f else Half.toFloat((lo + 1).toShort())
+            val mid = (left + right) * 0.5f
+            for (sign in listOf(0, 0x8000)) {
+                val factor = if (sign == 0) 1f else -1f
+                assertEquals((sign or lo).toShort(), Half.fromFloat(factor * Math.nextDown(mid)))
+                assertEquals((sign or (lo + (lo and 1))).toShort(), Half.fromFloat(factor * mid))
+                assertEquals((sign or (lo + 1)).toShort(), Half.fromFloat(factor * Math.nextUp(mid)))
+            }
+        }
+    }
+
+    @Test
     fun halfStorageRoundsToBinary16() {
         val t = Tile()
         t[0] = 0.1f

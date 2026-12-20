@@ -1,9 +1,9 @@
 package app.painter.studio
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.core.graphics.createBitmap
 import app.painter.core.color.Rgba
 import app.painter.core.raster.TileGrid
 import kotlin.math.ceil
@@ -30,7 +30,7 @@ fun renderTextStamp(text: String, sizePx: Float, color: Rgba): TileGrid? {
     val lineHeight = (fm.descent - fm.ascent + fm.leading).coerceAtLeast(1f)
     val width = ceil(lines.maxOf { paint.measureText(it) }).toInt().coerceAtLeast(1)
     val height = ceil(lineHeight * lines.size).toInt().coerceAtLeast(1)
-    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val bmp = createBitmap(width, height)
     val canvas = Canvas(bmp)
     var baseline = -fm.ascent
     for (line in lines) {

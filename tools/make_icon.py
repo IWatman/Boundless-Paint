@@ -59,7 +59,6 @@ for name, size in dens.items():
     folder = res / f"mipmap-{name}"
     folder.mkdir(parents=True, exist_ok=True)
     master.resize((size, size), Image.LANCZOS).save(folder / "ic_launcher.png")
-    master.resize((size, size), Image.LANCZOS).save(folder / "ic_launcher_round.png")
 
 # Adaptive foreground: just the mark, with the standard 108 dp canvas and 72 dp safe zone.
 fg_master = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -73,15 +72,16 @@ for name, size in {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhd
     folder.mkdir(parents=True, exist_ok=True)
     small.resize((size, size), Image.LANCZOS).save(folder / "ic_launcher_foreground.png")
 
-adaptive = res / "mipmap-anydpi-v26"
+adaptive = res / "mipmap-anydpi"
 adaptive.mkdir(parents=True, exist_ok=True)
-for round_name in ["ic_launcher", "ic_launcher_round"]:
-    (adaptive / f"{round_name}.xml").write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\n'
-        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
-        '    <background android:drawable="@color/ic_launcher_background" />\n'
-        '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
-        '</adaptive-icon>\n', encoding="utf-8")
+# All supported devices use adaptive icons. The launcher masks and tints the foreground alpha.
+(adaptive / "ic_launcher.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+    '    <background android:drawable="@color/ic_launcher_background" />\n'
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
+    '    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />\n'
+    '</adaptive-icon>\n', encoding="utf-8")
 (res / "values" / "colors.xml").write_text(
     '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
     '    <color name="ic_launcher_background">#10142B</color>\n</resources>\n', encoding="utf-8")

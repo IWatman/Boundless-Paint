@@ -129,11 +129,11 @@ internal class GlHarness : AutoCloseable {
     }
 
     /** Allocates a [SIZE]x[SIZE] NEAREST/CLAMP_TO_EDGE texture of [internalFormat]; [pixels] is optional. */
-    fun texture(internalFormat: Int, pixels: FloatArray? = null): Int {
+    fun texture(internalFormat: Int, pixels: FloatArray? = null, width: Int = SIZE, height: Int = SIZE): Int {
         GL.glGenTextures(1, one, 0)
         val tex = one[0]
         GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
-        GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, internalFormat, SIZE, SIZE)
+        GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, internalFormat, width, height)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_NEAREST)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_NEAREST)
         GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)

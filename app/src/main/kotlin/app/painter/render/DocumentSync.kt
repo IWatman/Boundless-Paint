@@ -86,10 +86,18 @@ internal class RenderBatch(
 internal class StagingPool(private val maxRetained: Int = 64) {
     private val free = ArrayDeque<ShortArray>()
 
+    private val wet = ArrayDeque<ShortArray>()
+    fun obtainWet(): ShortArray = synchronized(free) {
+        wet.removeLastOrNull() ?: ShortArray(app.painter.core.stroke.WetPreview.SHORTS)
+    }
+
     fun obtain(): ShortArray = synchronized(free) { free.removeLastOrNull() } ?: ShortArray(TILE_FLOATS)
 
     fun release(a: ShortArray) {
-        synchronized(free) { if (free.size < maxRetained) free.addLast(a) }
+        synchronized(free) {
+            val list = if (a.size == TILE_FLOATS) free else wet
+            if (list.size < maxRetained) list.addLast(a)
+        }
     }
 
     companion object {

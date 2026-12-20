@@ -24,6 +24,7 @@ import app.painter.core.raster.MaskTile
 import app.painter.core.raster.TileGrid
 import app.painter.core.raster.TileKey
 import app.painter.core.stroke.LayerWorkingSet
+import app.painter.core.stroke.InputPoint
 import app.painter.core.stroke.TilePool
 import app.painter.ui.studio.ToolUi
 import kotlinx.coroutines.runBlocking
@@ -215,6 +216,67 @@ class StudioRegressionTest {
         assertEquals(127, loaded.selection.mask.byteAt(0, 0))
         assertTrue(loaded.selection.active)
         assertEquals(filter.params, (loaded.findNode(filter.id) as FilterLayer).params)
+    }
+
+    @Test
+    fun canvasReplacementCancelsPendingFramesAndPreservesTheNewListener() {
+        runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
+        androidx.test.core.app.ActivityScenario.launch(app.painter.MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val first = app.painter.render.CanvasView(activity)
+                activity.setContentView(first)
+                vm.attachCanvas(first)
+                vm.selectBrush("watercolor.wet_wash")
+                vm.onStrokeBegin(InputPoint(10f, 10f))
+                vm.onStrokeMove(listOf(InputPoint(30f, 30f, timeMs = 8L)))
+                val second = app.painter.render.CanvasView(activity)
+                activity.setContentView(second)
+                vm.attachCanvas(second)
+                vm.detachCanvas(first)
+                assertNull(first.inputListener)
+                assertSame(vm, second.inputListener)
+                assertTrue(document().activeRaster!!.pixels.keys().isEmpty())
+                vm.detachCanvas(second)
+                assertNull(second.inputListener)
+            }
+        }
+    }
+
+    @Test
+    fun immediateUndoAndSaveDuringWatercolorDrying() {
+        runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
+        var id = ""
+        instrumentation.runOnMainSync {
+            vm.selectBrush("watercolor.wet_wash")
+            assertEquals("watercolor.wet_wash", vm.state.value.currentBrushId)
+            vm.setBrushSize(12f)
+            id = document().id
+            fun stroke(y: Float) {
+                vm.onStrokeBegin(InputPoint(10f, y))
+                vm.onStrokeMove((1..10).map { InputPoint(10f + 4f * it, y, timeMs = it * 8L) })
+                vm.onStrokeEnd()
+            }
+            stroke(12f)
+            stroke(52f)
+            vm.undo()
+            val out = FloatArray(4)
+            document().activeRaster!!.pixels.getPixel(30, 12, out)
+            assertTrue(out[3] > 0f)
+            document().activeRaster!!.pixels.getPixel(30, 52, out)
+            assertEquals(0f, out[3], 0f)
+            vm.redo()
+            document().activeRaster!!.pixels.getPixel(30, 52, out)
+            assertTrue(out[3] > 0f)
+            stroke(32f)
+            vm.save()
+        }
+        awaitSave()
+        val loaded = ProjectIO.load(File(root, "files/projects/$id"))
+        val pixel = FloatArray(4)
+        for (y in listOf(12, 32, 52)) {
+            loaded.activeRaster!!.pixels.getPixel(30, y, pixel)
+            assertTrue("lost stroke at $y", pixel[3] > 0f)
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 ﻿package app.painter.core.stroke
 
+import app.painter.core.raster.Half
 import app.painter.core.raster.MaskGrid
 import app.painter.core.raster.Tile
 import app.painter.core.raster.TileKey
@@ -26,16 +27,17 @@ import kotlin.math.min
  * | drying | below [DRY] a cell is dry: it keeps its pigment and stops diffusing |
  *
  * The tick is double-buffered: every cell is computed from the old state of the whole grid (also across tile
- * borders), so a stroke replays identically. Single-threaded; water alone is simulated, the pigment is premultiplied
+ * borders), so a stroke replays identically. Each tile reads only the old state until all workers finish. Pigment is premultiplied
  * and written straight into the stroke buffer.
  *
- * TODO(S8b): tick on worker threads; mix_in pickup of the layer; paper grain; drying after pen-up on a timer.
+ * Layer pickup (mixIn) is not implemented.
  */
 internal class WetSimulation(
     params: WatercolorParams,
     private val width: Int,
     private val height: Int,
     private val clip: MaskGrid? = null,
+    private val scheduler: TileScheduler = TileScheduler.shared(1),
 ) {
     /** Bleed: how much water and pigment one cell hands to its neighbours per tick. */
     // Brush files may come from outside (import), so every parameter is made finite and bounded here.
@@ -68,11 +70,14 @@ internal class WetSimulation(
     /** Cell bounds of the previous [write] per pixel tile, so drying pixels are cleared too. */
     private val lastWrite = HashMap<Long, IntArray>()
 
+    // Keep input priority separate from the simulation clock. Old wet tiles rotate in FIFO order.
+    private val fresh = LinkedHashSet<TileKey>()
+
     /** Clock remainder of [advance], ms. */
     private var acc = 0f
 
-    /** Creation order of the wet tiles, for the [MAX_TILES] eviction. */
-    private var born = 0L
+    /** Order in which tiles were created or reached by a fresh dab. */
+    private var sequence = 0L
 
     /** Deposits every dab of [batch]: water and pigment are added to the cells under the dab mask. */
     fun deposit(batch: DabBatch) {
@@ -88,55 +93,91 @@ internal class WetSimulation(
             val j0 = max(floor((dab.y - half - 1f) * INV_CELL_PX).toInt(), 0)
             val j1 = min(ceil((dab.y + half - 1f) * INV_CELL_PX).toInt(), cellsY - 1)
             if (i0 > i1 || j0 > j1) continue
-            val ca = sanitize(dab.a, 0f)
-            val cr = sanitize(dab.r, 0f)
-            val cg = sanitize(dab.g, 0f)
-            val cb = sanitize(dab.b, 0f)
-            for (j in j0..j1) {
-                val cy = j * CELL_PX + 1
-                val dy = cy - dab.y
-                if (abs(dy) > half) continue
-                for (i in i0..i1) {
-                    val cx = i * CELL_PX + 1
-                    val dx = cx - dab.x
-                    if (abs(dx) > half) continue
-                    val m = mask.cov(dx, dy)
-                    if (!(m > 0f)) continue
-                    val cv = clip?.value(cx.coerceIn(0, width - 1), cy.coerceIn(0, height - 1)) ?: 1f
-                    val amt = m * cv * dab.flow * dab.opacity
-                    if (!(amt > 0f) || !amt.isFinite()) continue
-                    val tile = wetTile(i shr CELL_SHIFT, j shr CELL_SHIFT, create = true) ?: continue
-                    val idx = ((j and CELL_MASK) shl CELL_SHIFT) + (i and CELL_MASK)
-                    val water = min(MAX_WATER, tile.w[idx] + amt)
-                    tile.w[idx] = water
-                    if (water >= DRY) tile.wet = true
-                    // Half the deposit: the pigment a dab leaves is denser than the water that carries it.
-                    val k = idx * CHANNELS
-                    val add = amt * 0.5f
-                    var pr = tile.p[k] + cr * ca * add
-                    var pg = tile.p[k + 1] + cg * ca * add
-                    var pb = tile.p[k + 2] + cb * ca * add
-                    var pa = tile.p[k + 3] + ca * add
-                    if (pa > 1f) {
-                        val inv = 1f / pa
-                        pr *= inv
-                        pg *= inv
-                        pb *= inv
-                        pa = 1f
-                    }
-                    tile.p[k] = channel(pr, pa)
-                    tile.p[k + 1] = channel(pg, pa)
-                    tile.p[k + 2] = channel(pb, pa)
-                    tile.p[k + 3] = pa
-                    tile.touched = true
+            // Dabs stay strictly ordered. Only disjoint parts of one large dab run together.
+            val jobs = ArrayList<DepositJob>()
+            for (ty in (j0 shr CELL_SHIFT)..(j1 shr CELL_SHIFT)) {
+                for (tx in (i0 shr CELL_SHIFT)..(i1 shr CELL_SHIFT)) {
+                    val key = TileKey(tx, ty)
+                    jobs.add(DepositJob(key, tiles[key.packed]))
                 }
             }
+            fun apply(job: DepositJob) {
+                val x = job.key.tx * CELLS
+                val y = job.key.ty * CELLS
+                depositTile(job, dab, mask, half, max(i0, x), min(i1, x + CELL_MASK), max(j0, y), min(j1, y + CELL_MASK))
+            }
+            if (d >= Tile.SIZE && jobs.size >= 3) scheduler.forTiles(jobs, ::apply)
+            else for (job in jobs) apply(job)
+            // Workers never change the map, even on the first contact with a tile.
+            for (job in jobs) job.created?.let { tiles[job.key.packed] = it }
         }
         for (tile in tiles.values) {
             if (!tile.touched) continue
             tile.touched = false
+            tile.lastDeposit = sequence++
+            fresh.add(tile.key)
             markDirty(tile.key)
         }
+        trimScratch()
+    }
+
+    private class DepositJob(val key: TileKey, val existing: WetTile?) {
+        var created: WetTile? = null
+    }
+
+    private fun depositTile(
+        job: DepositJob, dab: Dab, mask: DabMask, half: Float, i0: Int, i1: Int, j0: Int, j1: Int,
+    ) {
+        // Delay allocation until a cell survives both coverage and selection clipping.
+        var target = job.existing
+        val ca = sanitize(dab.a, 0f)
+        val cr = sanitize(dab.r, 0f) * ca
+        val cg = sanitize(dab.g, 0f) * ca
+        val cb = sanitize(dab.b, 0f) * ca
+        for (j in j0..j1) {
+            val cy = j * CELL_PX + 1
+            val dy = cy - dab.y
+            if (abs(dy) > half) continue
+            for (i in i0..i1) {
+                val cx = i * CELL_PX + 1
+                val dx = cx - dab.x
+                if (abs(dx) > half) continue
+                val m = mask.cov(dx, dy)
+                if (!(m > 0f)) continue
+                val cv = clip?.value(cx.coerceIn(0, width - 1), cy.coerceIn(0, height - 1)) ?: 1f
+                val amt = m * cv * dab.flow * dab.opacity
+                if (!(amt > 0f) || !amt.isFinite()) continue
+                val tile = target ?: newTile(job.key).also { target = it }
+                val idx = ((j and CELL_MASK) shl CELL_SHIFT) + (i and CELL_MASK)
+                val water = min(MAX_WATER, tile.w[idx] + amt)
+                tile.w[idx] = water
+                if (water >= DRY) {
+                    tile.wet = true
+                    val row = ((j and CELL_MASK) shr 4) + 1
+                    tile.rows[row] = tile.rows[row] or (1 shl ((i and CELL_MASK) shr 4))
+                }
+                // Half the deposit: the pigment a dab leaves is denser than the water that carries it.
+                val k = idx * CHANNELS
+                val add = amt * 0.5f
+                var pr = tile.p[k] + cr * add
+                var pg = tile.p[k + 1] + cg * add
+                var pb = tile.p[k + 2] + cb * add
+                var pa = tile.p[k + 3] + ca * add
+                if (pa > 1f) {
+                    val inv = 1f / pa
+                    pr *= inv
+                    pg *= inv
+                    pb *= inv
+                    pa = 1f
+                }
+                tile.p[k] = channel(pr, pa)
+                tile.p[k + 1] = channel(pg, pa)
+                tile.p[k + 2] = channel(pb, pa)
+                tile.p[k + 3] = pa
+                tile.touched = true
+            }
+        }
+        if (job.existing == null) job.created = target
     }
 
     /** One explicit step of [DT] over every tile that has a wet cell; see [step] for the per-cell rules. */
@@ -150,11 +191,13 @@ internal class WetSimulation(
         val grown = ArrayList<WetTile>(4)
         for (tile in active) growBorder(tile, grown)
         active.addAll(grown)
-        for (tile in active) step(tile)
+        for (tile in active) tile.prepareScratch()
+        scheduler.forTiles(active, ::step)
         for (tile in active) {
             tile.swap()
             markDirty(tile.key)
         }
+        trimScratch()
     }
 
     /** Feeds [elapsedMs] of wall clock into the tick clock; at most [MAX_TICKS_PER_ADVANCE] ticks per call. */
@@ -184,25 +227,84 @@ internal class WetSimulation(
             n++
         }
         for (tile in tiles.values) {
+            // GPU frames consume preview keys without writing the full-resolution CPU buffer.
+            dirty.add(tile.key)
             tile.w.fill(0f)
             tile.nw.fill(0f)
             tile.wet = false
             tile.wetNext = false
+            tile.rows.fill(0)
         }
         return n
     }
 
-    /**
-     * Overwrites the pixels of the dirty tiles with a bilinear sample of the pigment; the target is this stroke.
-     * Only the pigment's bounding rectangle (plus the cells needed by the bilinear filter) is rewritten, and the
-     * previous rectangle is included once so pixels that just dried are cleared. A watercolor preview used to walk
-     * all 256x256 pixels of every touched tile on every input event, which is what made the brush feel low-FPS.
-     */
-    fun write(target: TileAccess) {
+    /** All newly painted tiles, plus one older tile to keep previously drawn areas moving. */
+    fun frameKeys(): Set<TileKey> {
+        val keys = LinkedHashSet(fresh)
+        fresh.clear()
+        val older = dirty.iterator()
+        while (older.hasNext()) {
+            val k = older.next()
+            older.remove()
+            if (k !in keys && tiles.containsKey(k.packed)) {
+                keys.add(k)
+                break
+            }
+        }
+        dirty.removeAll(keys)
+        return keys
+    }
+
+    fun allKeys() = tiles.values.map { it.key }
+
+    // One-cell halo across seams. Each row packs 130 RGBA pigment samples followed by 130
+    // scalar grain samples in 33 RGBA texels. The GL thread never reads simulation storage.
+    fun pack(key: TileKey, dst: ShortArray) {
+        // Clip each of the nine rectangles once. The middle one is contiguous in the
+        // source, the other eight supply the halo. A missing neighbour has neutral grain.
+        val stride = WetPreview.WIDTH * CHANNELS
+        val grainOffset = WetPreview.HEIGHT * CHANNELS
+        val originX = key.tx * CELLS - 1
+        val originY = key.ty * CELLS - 1
+        dst.fill(0)
+        for (row in 0 until WetPreview.HEIGHT) {
+            val start = row * stride + grainOffset
+            dst.fill(NEUTRAL_GRAIN, start, start + WetPreview.HEIGHT)
+        }
+        for (ty in key.ty - 1..key.ty + 1) {
+            for (tx in key.tx - 1..key.tx + 1) {
+                val src = tiles[TileKey(tx, ty).packed] ?: continue
+                val left = max(originX, tx * CELLS)
+                val right = minOf(originX + WetPreview.HEIGHT, (tx + 1) * CELLS, cellsX)
+                val top = max(originY, ty * CELLS)
+                val bottom = minOf(originY + WetPreview.HEIGHT, (ty + 1) * CELLS, cellsY)
+                if (right <= left) continue
+                val pigment = src.p
+                for (cy in top until bottom) {
+                    val cell = (cy and CELL_MASK) * CELLS + (left and CELL_MASK)
+                    val row = (cy - originY) * stride
+                    src.grainHalf.copyInto(dst, row + grainOffset + left - originX, cell, cell + right - left)
+                    var out = row + (left - originX) * CHANNELS
+                    val end = (cell + right - left) * CHANNELS
+                    for (i in cell * CHANNELS until end) {
+                        val value = pigment[i]
+                        if (value != 0f) dst[out] = Half.fromFloat(value)
+                        out++
+                    }
+                }
+            }
+        }
+    }
+
+    val pendingPreview get() = dirty.isNotEmpty()
+
+    /** Bilinear CPU reference and final render. Include old bounds so disappearing pixels are cleared. */
+    fun write(target: TileAccess, frame: Boolean = false) {
         if (dirty.isEmpty()) return
-        val quad = FloatArray(4 * CHANNELS)
-        val sample = FloatArray(CHANNELS)
-        for (key in dirty) {
+        // Prepare the shared grid and touch history on the caller. Workers only read
+        // immutable pigment and write disjoint output tiles.
+        val jobs = ArrayList<WriteJob>()
+        for (key in if (frame) frameKeys() else dirty) {
             val px0 = key.tx shl Tile.SHIFT
             val py0 = key.ty shl Tile.SHIFT
             if (px0 >= width || py0 >= height || px0 + Tile.SIZE <= 0 || py0 + Tile.SIZE <= 0) continue
@@ -221,51 +323,68 @@ internal class WetSimulation(
                 continue
             }
             val tile = target.prepare(key, create = true) ?: continue
-            // The cell bounds are local to this wet tile; its pixel tile has the same origin. Do not subtract the
-            // document-space px0 here: doing that made every wet tile except the first one write nothing.
-            val x0 = (area[0] * CELL_PX - CELL_PX).coerceIn(0, Tile.SIZE)
-            val y0 = (area[1] * CELL_PX - CELL_PX).coerceIn(0, Tile.SIZE)
-            val x1 = ((area[2] + 1) * CELL_PX + CELL_PX).coerceIn(0, Tile.SIZE)
-            val y1 = ((area[3] + 1) * CELL_PX + CELL_PX).coerceIn(0, Tile.SIZE)
-            for (py in y0 until y1) {
-                val v = (py0 + py + 0.5f) * INV_CELL_PX - 0.5f
-                val cy0 = floor(v).toInt()
-                val fy = v - cy0
-                for (px in x0 until x1) {
-                    val u = (px0 + px + 0.5f) * INV_CELL_PX - 0.5f
-                    val cx0 = floor(u).toInt()
-                    val fx = u - cx0
-                    readCell(own, cx0, cy0, quad, 0)
-                    readCell(own, cx0 + 1, cy0, quad, 4)
-                    readCell(own, cx0, cy0 + 1, quad, 8)
-                    readCell(own, cx0 + 1, cy0 + 1, quad, 12)
-                    val coverage = interpolate(quad, 3, fx, fy)
-                    if (coverage <= 0f) {
-                        tile.write(tile.index(px, py), 0f, 0f, 0f, 0f)
-                        continue
-                    }
-                    for (ch in 0 until 3) sample[ch] = interpolate(quad, ch, fx, fy)
-                    val g0 = grainAt(own, cx0, cy0)
-                    val g1 = grainAt(own, cx0 + 1, cy0)
-                    val g2 = grainAt(own, cx0, cy0 + 1)
-                    val g3 = grainAt(own, cx0 + 1, cy0 + 1)
-                    val gTop = g0 + (g1 - g0) * fx
-                    val gn = gTop + (g2 + (g3 - g2) * fx - gTop) * fy
-                    val grain = 1f + GRAIN * (2f * gn - 1f)
-                    val alpha = (coverage * grain).coerceIn(0f, 1f)
-                    tile.write(
-                        tile.index(px, py),
-                        channel(sample[0] * grain, alpha),
-                        channel(sample[1] * grain, alpha),
-                        channel(sample[2] * grain, alpha),
-                        alpha,
-                    )
-                }
-            }
+            jobs.add(WriteJob(tile, own, area, px0, py0))
             if (current == null) lastWrite.remove(key.packed) else lastWrite[key.packed] = current
-            tile.markDirty()
         }
-        dirty.clear()
+        scheduler.forTiles(jobs, ::writeTile)
+        if (!frame) {
+            dirty.clear()
+            fresh.clear()
+        }
+    }
+
+    private class WriteJob(val tile: Tile, val own: WetTile, val area: IntArray, val px0: Int, val py0: Int)
+
+    private fun writeTile(job: WriteJob) {
+        val tile = job.tile
+        val own = job.own
+        val area = job.area
+        val px0 = job.px0
+        val py0 = job.py0
+        val quad = FloatArray(4 * CHANNELS)
+        val sample = FloatArray(CHANNELS)
+        // The cell bounds are local to this wet tile; its pixel tile has the same origin. Do not subtract the
+        // document-space px0 here: doing that made every wet tile except the first one write nothing.
+        val x0 = (area[0] * CELL_PX - CELL_PX).coerceIn(0, Tile.SIZE)
+        val y0 = (area[1] * CELL_PX - CELL_PX).coerceIn(0, Tile.SIZE)
+        val x1 = ((area[2] + 1) * CELL_PX + CELL_PX).coerceIn(0, Tile.SIZE)
+        val y1 = ((area[3] + 1) * CELL_PX + CELL_PX).coerceIn(0, Tile.SIZE)
+        for (py in y0 until y1) {
+            val v = (py0 + py + 0.5f) * INV_CELL_PX - 0.5f
+            val cy0 = floor(v).toInt()
+            val fy = v - cy0
+            for (px in x0 until x1) {
+                val u = (px0 + px + 0.5f) * INV_CELL_PX - 0.5f
+                val cx0 = floor(u).toInt()
+                val fx = u - cx0
+                readCell(own, cx0, cy0, quad, 0)
+                readCell(own, cx0 + 1, cy0, quad, 4)
+                readCell(own, cx0, cy0 + 1, quad, 8)
+                readCell(own, cx0 + 1, cy0 + 1, quad, 12)
+                val coverage = interpolate(quad, 3, fx, fy)
+                if (coverage <= 0f) {
+                    tile.write(tile.index(px, py), 0f, 0f, 0f, 0f)
+                    continue
+                }
+                for (ch in 0 until 3) sample[ch] = interpolate(quad, ch, fx, fy)
+                val g0 = grainAt(own, cx0, cy0)
+                val g1 = grainAt(own, cx0 + 1, cy0)
+                val g2 = grainAt(own, cx0, cy0 + 1)
+                val g3 = grainAt(own, cx0 + 1, cy0 + 1)
+                val gTop = g0 + (g1 - g0) * fx
+                val gn = gTop + (g2 + (g3 - g2) * fx - gTop) * fy
+                val grain = 1f + GRAIN * (2f * gn - 1f)
+                val alpha = (coverage * grain).coerceIn(0f, 1f)
+                tile.write(
+                    tile.index(px, py),
+                    channel(sample[0] * grain, alpha),
+                    channel(sample[1] * grain, alpha),
+                    channel(sample[2] * grain, alpha),
+                    alpha,
+                )
+            }
+        }
+        tile.markDirty()
     }
 
     private fun interpolate(quad: FloatArray, ch: Int, fx: Float, fy: Float): Float {
@@ -337,8 +456,9 @@ internal class WetSimulation(
         tiles.clear()
         dirty.clear()
         lastWrite.clear()
+        fresh.clear()
         acc = 0f
-        born = 0L
+        sequence = 0L
     }
 
     /** ОЈ of the pigment alpha over all cells. */
@@ -377,28 +497,30 @@ internal class WetSimulation(
         out[3] = tile.p[idx + 3]
     }
 
-    /** The wet tile at tile coordinates ([tx], [ty]); created only inside the document and only when [create]. */
-    private fun wetTile(tx: Int, ty: Int, create: Boolean): WetTile? {
-        val key = TileKey(tx, ty)
-        tiles[key.packed]?.let { return it }
-        if (!create || tx < 0 || ty < 0 || tx >= tilesX || ty >= tilesY) return null
-        if (tiles.size >= MAX_TILES) forceDryOldest()
-        val tile = WetTile(key, born++)
-        fillPaper(tile)
-        tiles[key.packed] = tile
-        return tile
+    private fun newTile(key: TileKey): WetTile {
+        val paper = synchronized(papers) { papers[key.packed] } ?: Paper().also {
+            fillPaper(it, key)
+            synchronized(papers) { papers[key.packed] = it }
+        }
+        return WetTile(key, 0L, paper)
     }
 
-    /** Removes the water of the oldest-created tile; it keeps its pigment and is not ticked any more. */
-    private fun forceDryOldest() {
-        var oldest: WetTile? = null
-        for (tile in tiles.values) if (oldest == null || tile.born < oldest.born) oldest = tile
-        val tile = oldest ?: return
-        tile.w.fill(0f)
-        tile.nw.fill(0f)
-        tile.wet = false
-        tile.wetNext = false
+    // Bound the number of double buffers, not the finished pigment. Never evict during a
+    // neighbour traversal: an evicted tile could otherwise be scheduled twice for the same tick.
+    private fun trimScratch() {
+        if (tiles.size <= MAX_TILES) return
+        val live = tiles.values.filter { it.np.isNotEmpty() || it.wet }
+        if (live.size <= MAX_TILES) return
+        for (tile in live.sortedWith(compareBy<WetTile> { it.wet }.thenBy { it.lastDeposit }).take(live.size - MAX_TILES)) {
+            if (tile.wet) tile.w.fill(0f)
+            tile.wet = false
+            tile.rows.fill(0)
+            tile.nw = EMPTY
+            tile.np = EMPTY
+        }
     }
+
+    internal val liveTileCount get() = tiles.values.count { it.wet }
 
     /**
      * Marks the pixel tile of [key] dirty, plus its 8 neighbours inside the document: their border pixels sample its
@@ -450,7 +572,9 @@ internal class WetSimulation(
             if (!existing.wet && existing !in out) out.add(existing)
             return
         }
-        val tile = wetTile(tx, ty, create = true) ?: return
+        val tile = newTile(TileKey(tx, ty))
+        tile.lastDeposit = sequence++
+        tiles[tile.key.packed] = tile
         out.add(tile)
     }
 
@@ -458,33 +582,47 @@ internal class WetSimulation(
      * Fills [WetTile.paper] with two octaves of value noise on a fixed seed, so every stroke meets the same paper:
      * water runs further along the open grain (ragged edges and blooms) and the pigment settles in its pits.
      */
-    private fun fillPaper(tile: WetTile) {
-        val ox = tile.key.tx shl CELL_SHIFT
-        val oy = tile.key.ty shl CELL_SHIFT
-        for (j in 0 until CELLS) {
-            for (i in 0 until CELLS) {
-                val idx = (j shl CELL_SHIFT) + i
-                tile.paper[idx] = 0.6f * valueNoise(ox + i, oy + j, 6, CH_PAPER) + 0.4f * valueNoise(ox + i, oy + j, 16, CH_PAPER + 1)
-                tile.grain[idx] = valueNoise(ox + i, oy + j, 3, CH_PAPER + 2)
-            }
+    private fun fillPaper(tile: Paper, key: TileKey) {
+        val ox = key.tx shl CELL_SHIFT
+        val oy = key.ty shl CELL_SHIFT
+        fillNoise(tile.paper, ox, oy, 6, CH_PAPER)
+        fillNoise(tile.grain, ox, oy, 16, CH_PAPER + 1)
+        for (i in tile.paper.indices) {
+            tile.paper[i] = 0.6f * tile.paper[i] + 0.4f * tile.grain[i]
         }
+        fillNoise(tile.grain, ox, oy, 3, CH_PAPER + 2)
+        for (i in tile.grain.indices) tile.grainHalf[i] = Half.fromFloat(tile.grain[i])
     }
 
-    /** Smooth value noise 0..1 of cell ([cx], [cy]) on a lattice of [scale] cells, stream [ch]. */
-    private fun valueNoise(cx: Int, cy: Int, scale: Int, ch: Int): Float {
-        val gx = Math.floorDiv(cx, scale)
-        val gy = Math.floorDiv(cy, scale)
-        var fx = (cx - gx * scale + 0.5f) / scale
-        var fy = (cy - gy * scale + 0.5f) / scale
-        fx = fx * fx * (3f - 2f * fx)
-        fy = fy * fy * (3f - 2f * fy)
-        val a = lattice(gx, gy, ch)
-        val b = lattice(gx + 1, gy, ch)
-        val c = lattice(gx, gy + 1, ch)
-        val d = lattice(gx + 1, gy + 1, ch)
-        val top = a + (b - a) * fx
-        val bottom = c + (d - c) * fx
-        return top + (bottom - top) * fy
+    /** Hash each lattice corner once per octave. Preserve the float interpolation order. */
+    private fun fillNoise(dst: FloatArray, ox: Int, oy: Int, scale: Int, ch: Int) {
+        val x0 = ox / scale
+        val y0 = oy / scale
+        val cols = (ox + CELL_MASK) / scale - x0 + 2
+        val rows = (oy + CELL_MASK) / scale - y0 + 2
+        val values = FloatArray(cols * rows) { lattice(x0 + it % cols, y0 + it / cols, ch) }
+        val smooth = FloatArray(scale) {
+            val f = (it + 0.5f) / scale
+            f * f * (3f - 2f * f)
+        }
+        var index = 0
+        for (y in oy until oy + CELLS) {
+            val fy = smooth[y % scale]
+            var corner = (y / scale - y0) * cols
+            var phase = ox % scale
+            repeat(CELLS) {
+                val fx = smooth[phase]
+                val a = values[corner]
+                val c = values[corner + cols]
+                val top = a + (values[corner + 1] - a) * fx
+                val bottom = c + (values[corner + cols + 1] - c) * fx
+                dst[index++] = top + (bottom - top) * fy
+                if (++phase == scale) {
+                    phase = 0
+                    corner++
+                }
+            }
+        }
     }
 
     private fun lattice(gx: Int, gy: Int, ch: Int): Float =
@@ -507,9 +645,31 @@ internal class WetSimulation(
         val paper = tile.paper
         val evap = (0.15f + 1.35f * dryout) * DT
         tile.wetNext = false
+        // Eight 16-cell blocks per row of blocks. A wet block can affect itself and its
+        // four neighbours. Always visit the outermost cells for incoming water across seams.
+        val rows = tile.rows
+        // Deposits and the previous tick already recorded every block containing water.
+        val nextRows = tile.nextRows
+        nextRows.fill(0)
         for (j in 0 until CELLS) {
             val cy = oy + j
-            for (i in 0 until CELLS) {
+            val row = (j shr 4) + 1
+            val bits = rows[row]
+            val active = bits or (bits shl 1) or (bits shr 1) or rows[row - 1] or rows[row + 1]
+            var x = 0
+            while (x < CELLS) {
+                if (x in 1 until CELL_MASK && j in 1 until CELL_MASK && (active and (1 shl (x shr 4))) == 0) {
+                    val upcoming = active and (-1 shl (x shr 4))
+                    val stop = min(CELL_MASK, upcoming.countTrailingZeroBits() shl 4)
+                    val from = (j shl CELL_SHIFT) + x
+                    val to = from + stop - x
+                    // Both ping-pong buffers must retain sub-threshold water and dry pigment.
+                    w.copyInto(nw, from, from, to)
+                    p.copyInto(np, from * CHANNELS, from * CHANNELS, to * CHANNELS)
+                    x = stop
+                    continue
+                }
+                val i = x++
                 val cx = ox + i
                 val idx = (j shl CELL_SHIFT) + i
                 val k = idx * CHANNELS
@@ -549,15 +709,25 @@ internal class WetSimulation(
                 var ng = 0f
                 var nb = 0f
                 var na = 0f
+                val interior = i in 1 until CELL_MASK && j in 1 until CELL_MASK &&
+                    cx + 1 < cellsX && cy + 1 < cellsY
                 for (d in 0 until 4) {
-                    val ax = cx + NX[d]
-                    val ay = cy + NY[d]
-                    val near = neighbourTile(tile, ax, ay)
-                    if (near == null) {
-                        flow -= w0
-                        continue
+                    val near: WetTile
+                    val ni: Int
+                    if (interior) {
+                        near = tile
+                        ni = idx + DELTAS[d]
+                    } else {
+                        val ax = cx + NX[d]
+                        val ay = cy + NY[d]
+                        val neighbour = neighbourTile(tile, ax, ay)
+                        if (neighbour == null) {
+                            flow -= w0
+                            continue
+                        }
+                        near = neighbour
+                        ni = ((ay and CELL_MASK) shl CELL_SHIFT) + (ax and CELL_MASK)
                     }
-                    val ni = ((ay and CELL_MASK) shl CELL_SHIFT) + (ax and CELL_MASK)
                     val wn = near.w[ni]
                     // Permeability of the pair, symmetric so that water and pigment stay conserved.
                     val open = PERM_MIN + (PERM_MAX - PERM_MIN) * 0.5f * (paper[idx] + near.paper[ni])
@@ -584,7 +754,10 @@ internal class WetSimulation(
                 val w1 = if (wet0 || wetNear) w0 + water * flow / 4f - evap else w0
                 val wn1 = w1.coerceIn(0f, MAX_WATER)
                 nw[idx] = wn1
-                if (wn1 >= DRY) tile.wetNext = true
+                if (wn1 >= DRY) {
+                    tile.wetNext = true
+                    nextRows[row] = nextRows[row] or (1 shl (i shr 4))
+                }
                 np[k] = pr + ko * pr + nr
                 np[k + 1] = pg + ko * pg + ng
                 np[k + 2] = pb + ko * pb + nb
@@ -656,17 +829,27 @@ internal class WetSimulation(
     }
 
     /** One wet tile: water [w] and premultiplied pigment [p] per cell, plus the [nw]/[np] tick targets. */
-    private class WetTile(val key: TileKey, val born: Long) {
+    private class WetTile(val key: TileKey, var lastDeposit: Long, texture: Paper) {
+        var rows = IntArray(10)
+        var nextRows = IntArray(10)
+        fun prepareScratch() {
+            if (np.isEmpty()) {
+                nw = FloatArray(CELLS * CELLS)
+                np = FloatArray(CELLS * CELLS * CHANNELS)
+            }
+        }
+
         var w = FloatArray(CELLS * CELLS)
         var p = FloatArray(CELLS * CELLS * CHANNELS)
         var nw = FloatArray(CELLS * CELLS)
         var np = FloatArray(CELLS * CELLS * CHANNELS)
 
         /** Paper of every cell, 0..1 ([fillPaper]): how readily it takes water. */
-        val paper = FloatArray(CELLS * CELLS)
+        val paper = texture.paper
 
         /** Fine grain of the paper, 0..1: where the settled pigment lies thicker. */
-        val grain = FloatArray(CELLS * CELLS)
+        val grain = texture.grain
+        val grainHalf = texture.grainHalf
 
         /** True when at least one cell holds water; recomputed at the end of every tick. */
         var wet = false
@@ -685,11 +868,26 @@ internal class WetSimulation(
             val tp = p
             p = np
             np = tp
+            val oldRows = rows
+            rows = nextRows
+            nextRows = oldRows
             wet = wetNext
         }
     }
 
+    private class Paper {
+        val paper = FloatArray(CELLS * CELLS)
+        val grain = FloatArray(CELLS * CELLS)
+        val grainHalf = ShortArray(CELLS * CELLS)
+    }
+
     private companion object {
+        val NEUTRAL_GRAIN = Half.fromFloat(0.5f)
+        val EMPTY = FloatArray(0)
+        // The procedural seed is document-independent. Cache at most 2 MiB of immutable data.
+        val papers = object : LinkedHashMap<Long, Paper>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Paper>?) = size > 12
+        }
         /** Length of one explicit tick, s. */
         const val DT = 1f / 30f
 
@@ -702,7 +900,7 @@ internal class WetSimulation(
         /** Cap of the water of one cell. */
         const val MAX_WATER = 1f
 
-        /** Cap of the live wet tiles; above it the oldest-created tile is force-dried. */
+        /** Cap of the live wet tiles; above it the least recently painted tile is force-dried. */
         const val MAX_TILES = 64
 
         /** Cap of the ticks one [advance] call may run; the rest of the backlog is dropped. */
@@ -748,6 +946,7 @@ internal class WetSimulation(
 
         /** Cell y offsets matching [NX]. */
         val NY = intArrayOf(0, 0, 1, -1)
+        val DELTAS = intArrayOf(1, -1, CELLS, -CELLS)
 
         /** [v], made finite (falls back to [fallback]) and clamped to 0..1. */
         fun sanitize(v: Float, fallback: Float): Float = if (v.isFinite()) v.coerceIn(0f, 1f) else fallback
@@ -755,4 +954,11 @@ internal class WetSimulation(
         /** [v] limited to 0..[alpha], the valid range of a premultiplied colour channel. */
         fun channel(v: Float, alpha: Float): Float = if (v.isFinite()) v.coerceIn(0f, alpha) else 0f
     }
+}
+
+/** Packed RGBA16F layout shared with the canvas watercolor shader. */
+object WetPreview {
+    const val HEIGHT = Tile.SIZE / 2 + 2
+    const val WIDTH = HEIGHT + (HEIGHT + 3) / 4
+    const val SHORTS = WIDTH * HEIGHT * 4
 }

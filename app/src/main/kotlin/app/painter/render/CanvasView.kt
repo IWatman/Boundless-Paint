@@ -9,6 +9,7 @@ import app.painter.core.doc.Document
 import app.painter.core.raster.Tile
 import app.painter.core.raster.TileGrid
 import app.painter.core.raster.TileKey
+import app.painter.core.stroke.StrokeEngine
 import app.painter.studio.StylusSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,43 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
 
     private var previewLayerId: String? = null
     private var previewBuffer: TileGrid? = null
+    // A worker can now own the old buffer. GL keeps the last immutable upload until publication.
+    private var lastTipVisible = false
+    private var wetEngine: StrokeEngine? = null
+
+    fun freezePreview() {
+        clearPreviewState()
+        renderer.post { it.freezeWet() }
+        requestRender()
+    }
+
+    /** Replace the held preview with the committed pixels in a single GL operation. */
+    fun publishDryPreview(patch: app.painter.core.raster.TilePatch?) {
+        val batch = patch?.let { sync.collect(it.layerId, it.after.keys) }
+        renderer.post {
+            it.releaseWet()
+            if (batch != null) it.applyBatch(batch)
+        }
+        requestRender()
+    }
+
+    fun showWatercolor(engine: StrokeEngine, full: Boolean = false): Boolean {
+        val id = previewLayerId ?: return false
+        wetEngine = engine
+        val uploads = ArrayList<TileUpload>()
+        val more = engine.snapshotWatercolor(full) { k ->
+            previewSent.add(k)
+            pool.obtainWet().also { uploads.add(TileUpload(id, k.tx, k.ty, it)) }
+        }
+        val tip = engine.takeWetTip()
+        if (uploads.isNotEmpty() || tip != null || lastTipVisible) {
+            lastTipVisible = tip != null
+            renderer.postPreview(id, uploads, wet = true, tip = tip)
+            requestRender()
+        }
+        return more || engine.tipNeedsRefresh
+    }
+
     private var previewSource: ((TileKey) -> Tile?)? = null
     private var previewErase = false
     private var previewOpacity = 1f
@@ -122,7 +160,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         tileSource: ((TileKey) -> Tile?)? = null,
     ) {
         if (buffer == null) {
-            if (previewBuffer != null) {
+            if (previewLayerId != null) {
                 val dirty = keysToLongs(previewSent)
                 clearPreviewState()
                 renderer.post { it.applyPreview(null, false, 1f, true, emptyList(), dirty) }
@@ -140,6 +178,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         val uploads = ArrayList<TileUpload>()
         val dirty: LongArray
         if (replace) {
+            wetEngine = null
             val old = keysToLongs(previewSent)
             previewSent.clear()
             previewBuffer = buffer
@@ -167,8 +206,6 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         val source = previewSource
         val pending = if (source == null) keys else withNeighbours(buffer, keys)
         val uploads = ArrayList<TileUpload>(pending.size)
-        val dirty = LongArray(pending.size)
-        var n = 0
         for (k in pending) {
             if (!buffer.isInBounds(k.tx, k.ty)) continue
             val t = if (source == null) buffer.get(k) else source.invoke(k)
@@ -178,10 +215,9 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
             } else if (previewSent.remove(k)) {
                 uploads.add(TileUpload(id, k.tx, k.ty, null))
             }
-            dirty[n++] = k.packed
         }
-        val d = if (n == dirty.size) dirty else dirty.copyOf(n)
-        renderer.post { it.updatePreview(uploads, d) }
+        if (uploads.isEmpty()) return
+        renderer.postPreview(id, uploads)
         requestRender()
     }
 
@@ -264,14 +300,18 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         val id = previewLayerId
         val buf = previewBuffer
         if (id != null && buf != null) {
+            val wet = wetEngine
             previewBuffer = null
             setStrokePreview(id, buf, previewErase, previewOpacity, previewBlend, previewBlendStrength, previewSource)
+            if (wet != null) showWatercolor(wet, full = true)
         }
         renderer.setView(transform)
         requestRender()
     }
 
     private fun clearPreviewState() {
+        lastTipVisible = false
+        wetEngine = null
         previewLayerId = null
         previewBuffer = null
         previewSource = null

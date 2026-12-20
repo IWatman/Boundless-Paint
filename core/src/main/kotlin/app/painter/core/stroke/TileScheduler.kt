@@ -25,6 +25,22 @@ class TileScheduler(val threads: Int) : AutoCloseable {
         null
     }
 
+    /** A barrier between the read-only source grid and the buffer swap of a simulation tick. */
+    internal fun <T> forTiles(tiles: List<T>, step: (T) -> Unit) {
+        val workers = executor
+        if (workers == null || tiles.size < 3) {
+            tiles.forEach(step)
+        } else {
+            for (result in workers.invokeAll(tiles.map { tile -> Callable { step(tile) } })) {
+                try {
+                    result.get()
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+        }
+    }
+
     private class Job(val tile: Tile, val tx: Int, val ty: Int, val clip: MaskTile?, val clipValue: Float) {
         var dabs = IntArray(8)
         var n = 0

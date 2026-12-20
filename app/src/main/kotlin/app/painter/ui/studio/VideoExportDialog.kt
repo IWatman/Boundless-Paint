@@ -87,7 +87,14 @@ internal fun VideoExportDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.video_export_duration, formatVideoTime(video.durationTicks)))
-                Text(stringResource(R.string.video_export_frames, frames, outputFps))
+                Text(
+                    pluralStringResource(
+                        R.plurals.video_export_frames,
+                        frames.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        frames,
+                        outputFps,
+                    ),
+                )
                 Text(stringResource(R.string.video_export_format))
                 if (hasAudioClips) {
                     Text(

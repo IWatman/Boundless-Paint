@@ -4,8 +4,16 @@ package app.painter.core.raster
 object Half {
     fun fromFloat(value: Float): Short {
         val bits = java.lang.Float.floatToRawIntBits(value)
+        // Most brush channels are zero or normal binary16 values. Round the discarded
+        // 13 bits to nearest even in one add, including carry into the next exponent.
+        if (bits == 0) return 0
         val sign = (bits ushr 16) and 0x8000
-        var exp = ((bits ushr 23) and 0xFF) - 127 + 15
+        val magnitude = bits and Int.MAX_VALUE
+        if (magnitude in 0x38800000 until 0x47800000) {
+            val rounded = magnitude + 0xfff + ((magnitude ushr 13) and 1)
+            return (sign or ((rounded - 0x38000000) ushr 13)).toShort()
+        }
+        val exp = ((bits ushr 23) and 0xFF) - 127 + 15
         var mant = bits and 0x7FFFFF
         if (((bits ushr 23) and 0xFF) == 0xFF) {
             // Inf / NaN
@@ -22,11 +30,7 @@ object Half {
             if (rem > halfway || (rem == halfway && (half and 1) == 1)) half++
             return (sign or half).toShort()
         }
-        if (exp >= 31) return (sign or 0x7C00).toShort()
-        var half = (exp shl 10) or (mant ushr 13)
-        val rem = mant and 0x1FFF
-        if (rem > 0x1000 || (rem == 0x1000 && (half and 1) == 1)) half++
-        return (sign or half).toShort()
+        return (sign or 0x7C00).toShort()
     }
 
     private val table = FloatArray(65536) { decode(it.toShort()) }

@@ -13,6 +13,8 @@ import app.painter.core.stroke.InputPoint
 import app.painter.core.stroke.StrokeContext
 import app.painter.core.stroke.StrokeEngine
 import app.painter.core.stroke.StrokeMode
+import app.painter.core.stroke.StrokeOptions
+import app.painter.core.stroke.WetPreview
 import app.painter.core.stroke.StrokeTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -101,6 +103,90 @@ class PenBrushQaTest {
                 " peakBatchMs=${runs.map { it.peakNs / 1e6 }}" +
                 " penUpMs=${runs.map { it.penUpNs / 1e6 }}",
         )
+    }
+
+    @Test
+    fun profileWatercolorFramePacking() {
+        for (size in listOf(80f, 300f)) {
+            val brush = sizedBrush("watercolor.wet_wash", size)
+            val points = (0..40).map { InputPoint(180f + it * 16f, 375f, timeMs = it * 8L, isStylus = true) }
+            val baseline = render(brush, points, 1)
+            val doc = Document.create(1080, 800)
+            val e = StrokeEngine(doc, StrokeTarget.Layer(doc.activeId!!), brush, library.resources(brush),
+                Rgba.BLACK, StrokeMode.PAINT, StrokeContext(threads = 4, seed = 7L), StrokeOptions(frameWatercolor = true))
+            val staging = PreviewBuffers()
+            var count = 0
+            e.begin(points.first())
+            val start = System.nanoTime()
+            for (i in 1 until points.size) {
+                e.add(listOf(points[i]))
+                if (i % 2 == 0) count += staging.pack(e)
+            }
+            val ns = System.nanoTime() - start
+            val task = e.startDrying()
+            Thread(task).apply { start() }.join()
+            val publish = System.nanoTime()
+            e.publishDryStroke()
+            val publishNs = System.nanoTime() - publish
+            assertEquals(fingerprint(baseline.pixels), fingerprint(doc.activeRaster!!.pixels))
+            assertTrue(count > 0)
+            Log.i(TAG, "WetPreview size=$size CPU copy vs packed ms=${baseline.workNs / 1e6}->${ns / 1e6}" +
+                " bytes=${baseline.previewTiles * Tile.CHANNELS * 2}->${count * WetPreview.SHORTS * 2}" +
+                " syncEndMs=${baseline.penUpNs / 1e6} publishMs=${publishNs / 1e6}")
+        }
+    }
+
+    /** Fixed colour and input packets for comparing two APKs on the same device, after warm-up. */
+    @Test
+    fun largeColoredWash() {
+        val points = (0..40).map { InputPoint(270f + it * 16f, 375f, timeMs = it * 8L, isStylus = true) }
+        val payload = PreviewBuffers()
+        for (size in listOf(300f, 500f)) {
+            val brush = sizedBrush("watercolor.wet_wash", size)
+            val resources = library.resources(brush)
+            var expected: Int? = null
+            repeat(4) { run ->
+                val doc = Document.create(1200, 800)
+                val e = StrokeEngine(doc, StrokeTarget.Layer(doc.activeId!!), brush, resources,
+                    Rgba(0.1f, 0.3f, 0.8f), StrokeMode.PAINT, StrokeContext(threads = 4, seed = 7L),
+                    StrokeOptions(frameWatercolor = true))
+                var add = 0L
+                var pack = 0L
+                e.begin(points.first())
+                for (i in 1 until points.size) {
+                    val packet = listOf(points[i])
+                    val start = System.nanoTime()
+                    e.add(packet)
+                    val added = System.nanoTime()
+                    add += added - start
+                    if (i % 2 == 0) {
+                        payload.pack(e)
+                        pack += System.nanoTime() - added
+                    }
+                }
+                val end = System.nanoTime()
+                e.startDrying().run()
+                e.publishDryStroke()
+                val finish = System.nanoTime() - end
+                val hash = fingerprint(doc.activeRaster!!.pixels)
+                if (expected == null) expected = hash
+                assertEquals(expected, hash)
+                Log.i(TAG, "ColorWash px=${size.toInt()} run=$run hash=$hash addMs=${add / 1e6}" +
+                    " packMs=${pack / 1e6} moveMs=${(add + pack) / 1e6} finishMs=${finish / 1e6}")
+            }
+        }
+    }
+
+    private class PreviewBuffers {
+        private val data = ArrayList<ShortArray>()
+        fun pack(engine: StrokeEngine): Int {
+            var n = 0
+            engine.snapshotWatercolor(false) {
+                if (n == data.size) data.add(ShortArray(WetPreview.SHORTS))
+                data[n++]
+            }
+            return n
+        }
     }
 
     private fun fingerprint(grid: TileGrid): Int {

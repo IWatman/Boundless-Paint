@@ -48,6 +48,8 @@ data class StrokeOptions(
     val fill: FillSpec? = null,
     /** Selection coverage limiting the stroke (null = whole canvas). */
     val clip: MaskGrid? = null,
+    /** The interactive canvas schedules watercolor previews on its own frame clock. */
+    val frameWatercolor: Boolean = false,
 )
 
 /** What a stroke edits. */

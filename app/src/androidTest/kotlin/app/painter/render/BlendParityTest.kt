@@ -8,6 +8,9 @@ import app.painter.core.adjust.AdjustParams
 import app.painter.core.blend.BlendMode
 import app.painter.core.blend.BlendMath
 import app.painter.core.raster.TileGrid
+import app.painter.core.stroke.*
+import app.painter.core.color.Rgba
+import app.painter.core.doc.Document
 import app.painter.core.blend.Compositor
 import java.util.Locale
 import kotlinx.serialization.json.Json
@@ -39,6 +42,119 @@ class BlendParityTest {
 
     /** One adjustment vector: its parameters and the expected straight RGBA output of every input pixel. */
     private class AdjustSet(val kind: String, val params: AdjustParams, val out: FloatArray)
+
+    @Test
+    fun watercolorPreviewMatchesCpuAcrossSeam() {
+        val doc = Document.create(512, 256)
+        val e = StrokeEngine(doc, StrokeTarget.Layer(doc.activeId!!),
+            Brush.of(BrushParams(size = 100f, special = WatercolorParams())), BrushResources.EMPTY,
+            Rgba(0.8f, 0.1f, 0.2f), StrokeMode.PAINT, StrokeContext(seed = 7),
+            StrokeOptions(frameWatercolor = true))
+        e.begin(InputPoint(204f, 112f))
+        e.add(listOf(InputPoint(260f, 128f, timeMs = 20), InputPoint(304f, 145f, timeMs = 40)))
+        val tiles = mutableMapOf<Int, ShortArray>()
+        e.snapshotWatercolor(true) { k -> ShortArray(WetPreview.SHORTS).also { tiles[k.tx] = it } }
+        e.paintWatercolorFrame()
+        check(tiles.size == 2)
+        GlHarness().use { gl ->
+            val fmt = gl.renderTargetFormat()
+            val blank = gl.texture(fmt, gl.fill(FloatArray(4)))
+            val fbo = gl.framebuffer(gl.texture(fmt))
+            val prog = gl.link(Shaders.QUAD_VS, Shaders.BLEND_FS)
+            GL.glUseProgram(prog)
+            GL.glUniform1i(uniform(prog, "u_buf"), 2)
+            GL.glUniform1i(uniform(prog, "u_preview"), Shaders.PREVIEW_WET)
+            for (name in listOf("u_maskDefault", "u_maskDensity", "u_opacity", "u_previewOpacity")) {
+                GL.glUniform1f(uniform(prog, name), 1f)
+            }
+            bindSampler(0, blank)
+            val tex = gl.texture(GL.GL_RGBA16F, width = WetPreview.WIDTH, height = WetPreview.HEIGHT)
+            bindSampler(0, blank)
+            bindSampler(2, tex)
+            val cpu = FloatArray(4)
+            var painted = 0
+            for ((tx, data) in tiles) {
+                val buf = java.nio.ByteBuffer.allocateDirect(data.size * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                buf.put(data).position(0)
+                GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, WetPreview.WIDTH, WetPreview.HEIGHT, GL.GL_RGBA, GL.GL_HALF_FLOAT, buf)
+                gl.draw(prog, fbo)
+                gl.checkGl("wet preview")
+                for (dx in listOf(0, 1, 2, 20, 45)) for (y in listOf(66, 104, 127, 128, 150, 177)) {
+                    val x = if (tx == 0) 255 - dx else dx
+                    e.buffer.getPixel(tx * 256 + x, y, cpu)
+                    if (cpu[3] > 0.1f) painted++
+                    val gpu = gl.readPixel(fbo, x, y)
+                    org.junit.Assert.assertArrayEquals("tile $tx ($x,$y) cpu=${cpu.show()} gpu=${gpu.show()}", cpu, gpu, 0.006f)
+                }
+            }
+            check(painted > 5)
+            // Speculative tip on blank paper, removed without leaving any paint.
+            GL.glUniform4f(uniform(prog, "u_tip"), 15f, 15f, 25f, 15f)
+            GL.glUniform4f(uniform(prog, "u_tipColor"), 1f, 0f, 0f, 0.4f)
+            GL.glUniform1f(uniform(prog, "u_tipRadius"), 4f)
+            gl.draw(prog, fbo)
+            org.junit.Assert.assertEquals(0.4f, gl.readPixel(fbo, 24, 15)[3], 0.001f)
+            GL.glUniform1f(uniform(prog, "u_tipRadius"), 0f)
+            gl.draw(prog, fbo)
+            org.junit.Assert.assertEquals(0f, gl.readPixel(fbo, 24, 15)[3], 0.001f)
+        }
+        e.cancel()
+    }
+
+    @Test
+    fun rendererKeepsDryingTilesUnderTheNextStroke() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(256, 256)
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(256, 256)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            renderer.setView(ViewTransform().apply { placeDocPoint(128f, 128f, 0.5f, 0.5f, 1f, 0f) })
+            fun center(): List<Int> {
+                renderer.onDrawFrame(null)
+                val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                gl.checkGl("wet lifecycle")
+                return (0..2).map { bytes.get(it).toInt() and 255 }
+            }
+            val white = center()
+            check(white.all { it > 250 }) { "blank $white" }
+            val id = doc.activeId!!
+            val e = StrokeEngine(doc, StrokeTarget.Layer(id),
+                Brush.of(BrushParams(size = 60f, special = WatercolorParams())), BrushResources.EMPTY,
+                Rgba.BLACK, StrokeMode.PAINT, StrokeContext(seed = 7), StrokeOptions(frameWatercolor = true))
+            e.begin(InputPoint(80f, 128f))
+            e.add(listOf(InputPoint(149f, 128f), InputPoint(190f, 128f)))
+            val uploads = ArrayList<TileUpload>()
+            e.snapshotWatercolor(false) { key ->
+                pool.obtainWet().also { uploads.add(TileUpload(id, key.tx, key.ty, it)) }
+            }
+            renderer.applyPreview(id, false, 1f, true, emptyList(), longArrayOf())
+            val obsolete = pool.obtainWet()
+            renderer.postPreview(id, listOf(TileUpload(id, 0, 0, obsolete)), wet = true)
+            renderer.postPreview(id, uploads, wet = true)
+            check(pool.obtainWet() === obsolete) { "A superseded upload was retained until draw" }
+            val black = center()
+            check(black.all { it < 60 }) { "ink $black" }
+            renderer.freezeWet()
+            renderer.applyPreview(id, false, 1f, true, emptyList(), longArrayOf())
+            check(center() == black)
+            renderer.moveTip(WetTip(120f, 128f, 140f, 128f, 10f, Rgba(1f, 0f, 0f, 0.8f)))
+            check(center()[0] > 170)
+            renderer.applyPreview(null, false, 1f, true, emptyList(), longArrayOf())
+            check(center() == black)
+            renderer.releaseWet()
+            check(center() == white)
+            e.cancel()
+        }
+    }
 
     @Test
     fun blendModes() {

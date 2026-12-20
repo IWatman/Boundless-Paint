@@ -13,6 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,7 +59,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         vm.bindDriveTokens(driveAuth)
-        setContent { PainterTheme { App(vm, updateVm) } }
+        setContent {
+            PainterTheme {
+                // Android 15 lays content behind the system bars when targeting API 35.
+                val padding = if (android.os.Build.VERSION.SDK_INT >= 35) Modifier.safeDrawingPadding() else Modifier
+                Box(padding, propagateMinConstraints = true) { App(vm, updateVm) }
+            }
+        }
     }
 
     override fun onDestroy() {

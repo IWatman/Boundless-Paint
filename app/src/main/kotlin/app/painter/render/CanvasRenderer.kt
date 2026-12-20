@@ -6,6 +6,9 @@ import android.os.SystemClock
 import android.util.Log
 import app.painter.core.blend.BlendMode
 import app.painter.core.raster.Tile
+import app.painter.core.raster.TileKey
+import app.painter.core.stroke.WetPreview
+import app.painter.core.stroke.WetTip
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -20,7 +23,7 @@ import kotlin.math.roundToInt
  * GL-thread side of [CanvasView]. Keeps per-layer tile textures, composites the layer stack
  * tile-by-tile into a bounded LRU cache of composite tiles (only visible ones), and draws them with the
  * view transform. Zoomed out it draws a single mipmapped overview instead (debt 6).
- * All public methods except [post]/[setView] must be called on the GL thread.
+ * All public methods except [post]/[postPreview]/[setView] must be called on the GL thread.
  */
 internal class CanvasRenderer(
     private val pool: StagingPool,
@@ -137,7 +140,59 @@ internal class CanvasRenderer(
     private var previewOpacity = 1f
     private var previewStrokeMode = 0
     private var previewStrokeStrength = 0f
+    private var uTip = 0
+    private var uTipRadius = 0
+    private var uTipColor = 0
+    private var tip: WetTip? = null
+    private val tipTiles = HashSet<Int>()
+
+    fun moveTip(value: WetTip?) {
+        if (value == tip) return
+        for (i in tipTiles) markDirtyIndex(i)
+        tipTiles.clear()
+        tip = value
+        if (value == null) return
+        val x0 = floor((minOf(value.fromX, value.x) - value.radius) / Tile.SIZE).toInt()
+        val y0 = floor((minOf(value.fromY, value.y) - value.radius) / Tile.SIZE).toInt()
+        val x1 = floor((maxOf(value.fromX, value.x) + value.radius) / Tile.SIZE).toInt()
+        val y1 = floor((maxOf(value.fromY, value.y) + value.radius) / Tile.SIZE).toInt()
+        for (y in maxOf(0, y0)..minOf(y1, tilesY - 1)) for (x in maxOf(0, x0)..minOf(x1, tilesX - 1)) {
+            val i = y * tilesX + x
+            tipTiles.add(i)
+            markDirtyIndex(i)
+        }
+    }
+
+    private var previewWet = false
     private var previewTex = IntArray(0)
+    private var dryingTex = IntArray(0)
+    private var dryingLayer: String? = null
+    private var dryingOpacity = 0f
+    private var dryingMode = 0
+    private var dryingStrength = 0f
+    private var uDry = 0
+    private var uDryMode = 0
+    private var uDryStrength = 0
+
+    /** Keep the last wet preview underneath the next stroke until its patch arrives. */
+    fun freezeWet() {
+        moveTip(null)
+        releaseWet()
+        dryingLayer = previewLayerId
+        dryingTex = previewTex
+        dryingOpacity = previewOpacity
+        dryingMode = previewStrokeMode
+        dryingStrength = previewStrokeStrength
+        previewLayerId = null
+        previewTex = IntArray(dryingTex.size)
+    }
+
+    fun releaseWet() {
+        for (i in dryingTex.indices) if (dryingTex[i] != 0) markDirtyIndex(i)
+        deleteTextures(dryingTex)
+        dryingTex = IntArray(0)
+        dryingLayer = null
+    }
 
     /** Last draw mode logged, so a zoom crossing 1.0 leaves one diagnostic line. */
     private var loggedOverview = false
@@ -145,6 +200,37 @@ internal class CanvasRenderer(
     /** Queues [op] to run on the GL thread before the next frame. Thread-safe. */
     fun post(op: (CanvasRenderer) -> Unit) {
         synchronized(opsLock) { ops.add(op) }
+    }
+
+    // A new snapshot replaces every pixel of its tile. While GL is busy keep only
+    // the latest pending copy, including deletions. A normal post (e.g. freeze,
+    // undo, document change) always separates two independent batches.
+    private class PreviewFrame(val layer: String, val wet: Boolean) : (CanvasRenderer) -> Unit {
+        val tiles = LinkedHashMap<Long, TileUpload>()
+        var tip: WetTip? = null
+
+        override fun invoke(renderer: CanvasRenderer) {
+            if (wet && tiles.isNotEmpty()) renderer.previewWet = true
+            for ((key, upload) in tiles) {
+                renderer.uploadTile(renderer.previewTex, upload)
+                renderer.markDirty(key)
+            }
+            if (wet) renderer.moveTip(tip)
+        }
+    }
+
+    fun postPreview(layer: String, uploads: List<TileUpload>, wet: Boolean = false, tip: WetTip? = null) {
+        synchronized(opsLock) {
+            val tail = ops.lastOrNull() as? PreviewFrame
+            val frame = if (tail != null && tail.layer == layer && tail.wet == wet) tail else {
+                PreviewFrame(layer, wet).also { ops.add(it) }
+            }
+            for (upload in uploads) {
+                val key = TileKey(upload.tx, upload.ty).packed
+                frame.tiles.put(key, upload)?.data?.let(pool::release)
+            }
+            frame.tip = tip
+        }
     }
 
     /** Publishes the latest view transform. Thread-safe. */
@@ -170,7 +256,11 @@ internal class CanvasRenderer(
         overviewValid = false
         overviewFull = true
         overviewTiles.clear()
+        tip = null
+        tipTiles.clear()
         previewTex.fill(0)
+        dryingTex = IntArray(0)
+        dryingLayer = null
         root = null
         scene = null
         initGl()
@@ -446,6 +536,8 @@ internal class CanvasRenderer(
         deleteAllLuts()
         compositeCache.values.forEach(::deleteTarget)
         compositeCache.clear()
+        moveTip(null)
+        releaseWet()
         deleteOverview()
         clearPreviewTextures()
         previewLayerId = null
@@ -508,9 +600,11 @@ internal class CanvasRenderer(
         blendStrength: Float = 0f,
     ) {
         if (replace || layerId == null || layerId != previewLayerId) {
+            moveTip(null)
             for (i in previewTex.indices) if (previewTex[i] != 0) markDirtyIndex(i)
             clearPreviewTextures()
         }
+        if (replace || layerId == null) previewWet = false
         previewLayerId = layerId
         previewErase = erase
         previewOpacity = opacity
@@ -521,6 +615,7 @@ internal class CanvasRenderer(
 
     /** Uploads changed stroke-buffer tiles. */
     fun updatePreview(uploads: List<TileUpload>, dirtyKeys: LongArray) {
+        if (uploads.firstOrNull()?.data?.size == WetPreview.SHORTS) previewWet = true
         for (u in uploads) uploadTile(previewTex, u)
         for (k in dirtyKeys) markDirty(k)
     }
@@ -536,7 +631,10 @@ internal class CanvasRenderer(
             if (arr[i] != 0) { deleteTexture(arr[i]); arr[i] = 0 }
             return
         }
-        if (arr[i] == 0) arr[i] = createSampledTexture()
+        val wet = data.size == WetPreview.SHORTS
+        val width = if (wet) WetPreview.WIDTH else Tile.SIZE
+        val height = if (wet) WetPreview.HEIGHT else Tile.SIZE
+        if (arr[i] == 0) arr[i] = createSampledTexture(width, height)
         val buf = upload ?: ByteBuffer.allocateDirect(StagingPool.TILE_FLOATS * 2)
             .order(ByteOrder.nativeOrder()).asShortBuffer().also { upload = it }
         buf.clear()
@@ -544,7 +642,7 @@ internal class CanvasRenderer(
         buf.flip()
         pool.release(data)
         GL.glBindTexture(GL.GL_TEXTURE_2D, arr[i])
-        GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, Tile.SIZE, Tile.SIZE, GL.GL_RGBA, GL.GL_HALF_FLOAT, buf)
+        GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, width, height, GL.GL_RGBA, GL.GL_HALF_FLOAT, buf)
     }
 
     private fun uploadMaskTile(arr: IntArray, u: MaskUpload) {
@@ -676,13 +774,19 @@ internal class CanvasRenderer(
             if (!s.isGroup) {
                 val tex = c.tex!![i]
                 if (!s.clipped) { baseTex = tex; baseMask = mask }
-                val preview = if (s.id == previewLayerId && previewTex[i] != 0) {
-                    if (previewErase) Shaders.PREVIEW_ERASE else Shaders.PREVIEW_PAINT
+                val tipIndex = if (s.id == previewLayerId && i in tipTiles) i else -1
+                val preview = if (s.id == previewLayerId && (previewTex[i] != 0 || tipIndex >= 0)) {
+                    when {
+                        previewWet && previewTex[i] != 0 -> Shaders.PREVIEW_WET
+                        previewErase -> Shaders.PREVIEW_ERASE
+                        else -> Shaders.PREVIEW_PAINT
+                    }
                 } else {
                     Shaders.PREVIEW_NONE
                 }
-                if (tex == 0 && preview != Shaders.PREVIEW_PAINT) continue
-                dst = blendPass(dst, tex, previewTex[i], clipTex, modeIndex(s.mode), s.opacity, preview, s.alphaLock, mask, clipMask)
+                val dry = if (s.id == dryingLayer) dryingTex[i] else 0
+                if (tex == 0 && preview != Shaders.PREVIEW_PAINT && preview != Shaders.PREVIEW_WET && dry == 0) continue
+                dst = blendPass(dst, tex, previewTex[i], clipTex, modeIndex(s.mode), s.opacity, preview, s.alphaLock, mask, clipMask, dry, tipIndex)
                 continue
             }
             if (s.mode == BlendMode.PASSTHROUGH) {
@@ -779,6 +883,8 @@ internal class CanvasRenderer(
         alphaLock: Boolean,
         mask: MaskRef? = null,
         clipMask: MaskRef? = null,
+        dry: Int = 0,
+        tipIndex: Int = -1,
     ): Target {
         val out = acquire()
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, out.fbo)
@@ -799,6 +905,18 @@ internal class CanvasRenderer(
         GL.glUniform1f(uClipMaskDensity, clipMask?.density ?: 1f)
         GL.glUniform1i(uMode, mode)
         GL.glUniform1f(uOpacity, opacity)
+        bindUnit(6, if (dry != 0) dry else emptyTex)
+        GL.glUniform1f(uDry, if (dry != 0) dryingOpacity else 0f)
+        GL.glUniform1i(uDryMode, dryingMode)
+        GL.glUniform1f(uDryStrength, dryingStrength)
+        val t = if (tipIndex >= 0) tip else null
+        GL.glUniform1f(uTipRadius, t?.radius ?: 0f)
+        if (t != null) {
+            val ox = (tipIndex % tilesX) * Tile.SIZE
+            val oy = (tipIndex / tilesX) * Tile.SIZE
+            GL.glUniform4f(uTip, t.fromX - ox, t.fromY - oy, t.x - ox, t.y - oy)
+            GL.glUniform4f(uTipColor, t.color.r, t.color.g, t.color.b, t.color.a)
+        }
         GL.glUniform1i(uPreview, preview)
         GL.glUniform1f(uPreviewOpacity, previewOpacity)
         GL.glUniform1i(uStrokeMode, previewStrokeMode)
@@ -881,6 +999,13 @@ internal class CanvasRenderer(
         GL.glUniform1i(uDst, 0)
         GL.glUniform1i(uSrc, 1)
         GL.glUniform1i(uBuf, 2)
+        GL.glUniform1i(GL.glGetUniformLocation(blendProg, "u_dryBuf"), 6)
+        uTip = GL.glGetUniformLocation(blendProg, "u_tip")
+        uTipRadius = GL.glGetUniformLocation(blendProg, "u_tipRadius")
+        uTipColor = GL.glGetUniformLocation(blendProg, "u_tipColor")
+        uDry = GL.glGetUniformLocation(blendProg, "u_dryOpacity")
+        uDryMode = GL.glGetUniformLocation(blendProg, "u_dryMode")
+        uDryStrength = GL.glGetUniformLocation(blendProg, "u_dryStrength")
         GL.glUniform1i(uClip, 3)
         GL.glUniform1i(uMask, 4)
         GL.glUniform1i(uClipMask, 5)
@@ -951,11 +1076,11 @@ internal class CanvasRenderer(
         return t
     }
 
-    private fun createSampledTexture(): Int {
+    private fun createSampledTexture(width: Int = Tile.SIZE, height: Int = Tile.SIZE): Int {
         GL.glGenTextures(1, ints, 0)
         val t = ints[0]
         GL.glBindTexture(GL.GL_TEXTURE_2D, t)
-        GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, GL.GL_RGBA16F, Tile.SIZE, Tile.SIZE)
+        GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, GL.GL_RGBA16F, width, height)
         setNearest()
         return t
     }

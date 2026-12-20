@@ -267,7 +267,7 @@ class StrokeEngine(
 
     /** Watercolor (§1.9) of a buffered paint stroke: the dabs wet the grid of [WetSimulation], its pigment is the buffer. */
     private val watercolor: WetSimulation? = if (directToLayer || mode != StrokeMode.PAINT) null else
-        (params.special as? WatercolorParams)?.let { WetSimulation(it, doc.width, doc.height, options.clip) }
+        (params.special as? WatercolorParams)?.let { WetSimulation(it, doc.width, doc.height, options.clip, scheduler) }
 
     /** Adhesion (spec/tools/m2-brush.md §1.7) of the buffered stroke; 0 keeps the plain composite path. */
     private val adhesion: Float =
@@ -367,16 +367,93 @@ class StrokeEngine(
         if (inert) return
         active = true
         val n = normalize(p)
+        if (frameWatercolor) updateTip(n)
         feed(if (options.stabilize) stabilizer.begin(n) else n)
         flush()
+    }
+
+    // Speculative feedback lives outside the pigment grid, path, calibration and undo patch.
+    private var lastReal: InputPoint? = null
+    private var tip: WetTip? = null
+    var tipNeedsRefresh = false
+        private set
+
+    private fun updateTip(point: InputPoint, prediction: InputPoint? = null) {
+        tip = null
+        if (!point.x.isFinite() || !point.y.isFinite() || !frameWatercolor || !point.isStylus || options.clip != null || stages.isNotEmpty() ||
+            options.copies.transforms.isNotEmpty() || params.head.source != HeadSource.ROUND ||
+            params.smoothing > 20f || params.smoothingSpeed > 0f || params.taperStart > 0f
+        ) return
+        val prev = lastReal ?: point
+        lastReal = point
+        val radius = params.sizeAt(point.pressure) * 0.5f
+        val amount = params.flowAt(point.pressure) * color.a * 0.5f
+        if (!radius.isFinite() || radius <= 0f || !amount.isFinite() || amount <= 0f) {
+            tip = null
+            return
+        }
+        var x = point.x
+        var y = point.y
+        if (prediction != null && prediction.timeMs - point.timeMs in 1L..16L) {
+            val dx = prediction.x - point.x
+            val dy = prediction.y - point.y
+            val length = kotlin.math.hypot(dx, dy)
+            // Bound overshoot in screen pixels and reject a prediction going backwards.
+            if (length.isFinite() && length > 0f && dx * (x - prev.x) + dy * (y - prev.y) > 0f) {
+                val k = min(1f, min(radius, 12f / ctx.zoom.coerceAtLeast(0.01f)) / length)
+                x += k * dx
+                y += k * dy
+            }
+        }
+        val start = if (kotlin.math.hypot(point.x - prev.x, point.y - prev.y) > 2f * radius + 64f) point else prev
+        tip = WetTip(start.x, start.y, x, y, radius.coerceAtMost(512f), color.copy(a = amount.coerceIn(0f, 1f)))
+    }
+
+    /** At most one frame of speculation. Stationary feedback falls back to the real endpoint. */
+    fun takeWetTip(): WetTip? {
+        tipNeedsRefresh = false
+        if (!active) return null
+        val value = tip ?: return null
+        lastReal?.let {
+            tipNeedsRefresh = value.x != it.x || value.y != it.y
+            if (tipNeedsRefresh) tip = value.copy(x = it.x, y = it.y)
+        }
+        return value
+    }
+
+    val frameWatercolor get() = options.frameWatercolor && watercolor != null && !inert && layer != null
+
+    /** Publish at most once per display frame without regrouping the physics input batches. */
+    fun paintWatercolorFrame(): Boolean {
+        val wet = watercolor ?: return false
+        if (!active || !frameWatercolor) return false
+        wet.write(access, frame = true)
+        return wet.pendingPreview
+    }
+
+    /** The caller supplies one distinct staging buffer per key. A context reset needs all live tiles.
+     * Reserve them on the owner thread before workers pack independent snapshots. */
+    fun snapshotWatercolor(full: Boolean, tile: (TileKey) -> ShortArray): Boolean {
+        val wet = watercolor ?: return false
+        if (drying != null || !frameWatercolor) return false
+        val keys = if (full) wet.allKeys() else wet.frameKeys()
+        if (scheduler.threads == 1 || keys.size < 3) {
+            for (key in keys) wet.pack(key, tile(key))
+        } else {
+            val uploads = keys.map { it to tile(it) }
+            scheduler.forTiles(uploads) { (key, dst) -> wet.pack(key, dst) }
+        }
+        return wet.pendingPreview
     }
 
     /** Feeds new input points; predicted points are skipped. */
     fun add(points: List<InputPoint>) {
         if (!active) return
+        val prediction = if (frameWatercolor) points.firstOrNull { it.predicted } else null
         for (p in points) {
             if (p.predicted) continue
             val n = normalize(p)
+            if (frameWatercolor) updateTip(n, prediction)
             feed(if (options.stabilize) stabilizer.add(n) else n)
         }
         flush()
@@ -387,6 +464,59 @@ class StrokeEngine(
      */
     fun end(): StrokeCommit? {
         if (!active) return null
+        finishInput()
+        watercolor?.let { it.dry(); it.write(access) }
+        return publish()
+    }
+
+    /** Caller owns the document. Only the private water grid and stroke buffer may run on a worker.
+     * Stop reading [buffer] before starting this task. Join it before publishing or cancelling. */
+    fun startDrying(beforeDry: () -> Unit = {}): java.util.concurrent.FutureTask<Unit> {
+        check(frameWatercolor && active && layer != null)
+        finishInput()
+        beforeDry()
+        val wet = checkNotNull(watercolor)
+        // The studio serializes edits at publication. LayerWorkingSet reads shared original tiles
+        // but replaces them only in this private index. Neither the live grid nor history is mutated.
+        val grid = TileGrid(layer.pixels.width, layer.pixels.height)
+        for ((key, tile) in layer.pixels.entries()) grid.put(key, tile)
+        val layerId = layer.id
+        return java.util.concurrent.FutureTask {
+            wet.dry()
+            wet.write(access)
+            wet.reset() // Reclaim simulation storage before allocating composite tiles.
+            val work = LayerWorkingSet(grid, pool, touch)
+            compositeBuffer(work)
+            stagedPatch = work.commit(layerId)
+            stagedGrid = grid
+            bufferAccess.releaseAll()
+        }.also { drying = it }
+    }
+
+    private var drying: java.util.concurrent.FutureTask<Unit>? = null
+    private var stagedPatch: TilePatch? = null
+    private var stagedGrid: TileGrid? = null
+
+    /** Single-use, on the owning thread, after all earlier strokes have been published. */
+    fun publishDryStroke(): StrokeCommit? {
+        val task = checkNotNull(drying)
+        drying = null
+        try {
+            task.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+        val grid = checkNotNull(stagedGrid)
+        val patch = stagedPatch
+        stagedPatch = null
+        stagedGrid = null
+        if (patch == null) return null
+        val live = checkNotNull(layer).pixels
+        for (key in patch.after.keys) live.put(key, grid.get(key))
+        return StrokeCommit.Pixels(patch)
+    }
+
+    private fun finishInput() {
         active = false
         if (options.stabilize) for (p in stabilizer.end()) feed(p)
         endStages(0)
@@ -394,10 +524,10 @@ class StrokeEngine(
         flush()
         if (rerender || params.afterSmoothing > 0f) rerender()
         if (fillSpec != null) fill()
-        // Watercolor (§1.9): the stroke dries (at most 4 s of simulated time) before it is committed.
-        // TODO(S8b): dry on a timer after pen-up so the spreading is visible.
-        watercolor?.let { it.dry(); it.write(access) }
         if (stylus) ctx.calibration?.observeStrokePeak(peakRaw)
+    }
+
+    private fun publish(): StrokeCommit? {
         val commit: StrokeCommit? = when {
             mask != null -> commitMask(mask)
             directToLayer -> working!!.commit(layer!!.id)?.let { StrokeCommit.Pixels(it) }
@@ -439,6 +569,7 @@ class StrokeEngine(
 
     /** Aborts the stroke without changing the target. */
     fun cancel() {
+        check(drying == null)
         loadAccess?.releaseAll()
         for (s in stages) s.cancel()
         working?.rollback()
@@ -627,7 +758,7 @@ class StrokeEngine(
             // expensive part. The simulation still advances on every event, the preview repaints at ~30 Hz.
             val paintDue = inputTimeMs < 0 || lastWatercolorPaintMs < 0 ||
                 inputTimeMs - lastWatercolorPaintMs >= WATERCOLOR_PAINT_MS
-            if (paintDue) {
+            if (paintDue && !frameWatercolor) {
                 wc.write(access)
                 lastWatercolorPaintMs = inputTimeMs
             }
@@ -731,10 +862,9 @@ class StrokeEngine(
         }
     }
 
-    private fun compositeBuffer() {
+    private fun compositeBuffer(ws: LayerWorkingSet = working!!) {
         val op = previewOpacity
         if (op <= 0f) return
-        val ws = working!!
         // Double (§1.12): the shadow goes under the body, so it is composited first; erase and alpha lock stay plain.
         val dbl = double
         if (dbl != null && mode != StrokeMode.ERASE && !alphaLock) {
@@ -1046,3 +1176,6 @@ class StrokeEngine(
         const val ZERO: Byte = 0
     }
 }
+
+/** Document-space transient tip. Never part of the stored paint or replay. */
+data class WetTip(val fromX: Float, val fromY: Float, val x: Float, val y: Float, val radius: Float, val color: Rgba)

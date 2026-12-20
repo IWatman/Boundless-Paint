@@ -8,6 +8,7 @@ internal object Shaders {
     const val PREVIEW_NONE = 0
     const val PREVIEW_PAINT = 1
     const val PREVIEW_ERASE = 2
+    const val PREVIEW_WET = 3
 
     const val QUAD_VS = """#version 300 es
 layout(location = 0) in vec2 a_pos;
@@ -148,6 +149,13 @@ precision highp int;
 uniform sampler2D u_dst;
 uniform sampler2D u_src;
 uniform sampler2D u_buf;
+uniform sampler2D u_dryBuf;
+uniform float u_dryOpacity;
+uniform vec4 u_tip;
+uniform vec4 u_tipColor;
+uniform float u_tipRadius;
+uniform int u_dryMode;
+uniform float u_dryStrength;
 uniform sampler2D u_clip;
 uniform sampler2D u_mask;
 uniform sampler2D u_clipMask;
@@ -168,6 +176,29 @@ uniform float u_clipMaskDensity;
 uniform int u_gamma;
 out vec4 o;
 """ + BLEND_FUNCS + """
+// WetPreview packs four grain values per texel after the pigment row.
+float grainAt(highp sampler2D image, ivec2 c) {
+    return texelFetch(image, ivec2(130 + c.x / 4, c.y), 0)[c.x % 4];
+}
+vec4 strokePixel(highp sampler2D image, ivec2 p) {
+    vec2 uv = (vec2(p) + 0.5) * 0.5 + 0.5;
+    ivec2 a = ivec2(uv);
+    ivec2 b = a + ivec2(1,0), c = a + ivec2(0,1), d = a + ivec2(1,1);
+    vec2 f = fract(uv);
+    vec4 pigment = mix(mix(texelFetch(image,a,0), texelFetch(image,b,0), f.x),
+                       mix(texelFetch(image,c,0), texelFetch(image,d,0), f.x), f.y);
+    float grain = mix(mix(grainAt(image,a), grainAt(image,b), f.x),
+                      mix(grainAt(image,c), grainAt(image,d), f.x), f.y);
+    pigment *= 1.0 + 0.06 * (2.0 * grain - 1.0);
+    float alpha = clamp(pigment.a, 0.0, 1.0);
+    return vec4(clamp(pigment.rgb, vec3(0.0), vec3(alpha)), alpha);
+}
+vec4 paintStroke(vec4 l, vec4 b, int mode, float strength) {
+    if (u_alphaLock) return vec4(l.rgb * (1.0 - b.a) + b.rgb * l.a, l.a);
+    vec4 n = b + l * (1.0 - b.a);
+    if (mode > 1 && strength > 0.0 && b.a > 0.0) n += (composite(mode, l, b) - n) * strength;
+    return n;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 d = texelFetch(u_dst, p, 0);
@@ -182,18 +213,22 @@ void main() {
         o = u_gamma != 0 ? gammaEncode(mix(gammaDecode(d), gammaDecode(l * f), f)) : mix(d, l, f);
         return;
     }
+    if (u_dryOpacity > 0.0) {
+        l = paintStroke(l, strokePixel(u_dryBuf, p) * u_dryOpacity, u_dryMode, u_dryStrength);
+    }
     if (u_preview != 0) {
-        vec4 b = texelFetch(u_buf, p, 0) * u_previewOpacity;
-        if (u_preview == 2) l *= 1.0 - b.a;
-        else if (u_alphaLock) l = vec4(l.rgb * (1.0 - b.a) + b.rgb * l.a, l.a);
-        else {
-            // Brush blend mode (StrokeEngine.blendTile): out = lerp(source-over, composite(mode), strength).
-            vec4 n = b + l * (1.0 - b.a);
-            if (u_strokeMode > 1 && u_strokeStrength > 0.0 && b.a > 0.0) {
-                n += (composite(u_strokeMode, l, b) - n) * u_strokeStrength;
-            }
-            l = n;
+        vec4 b = (u_preview == 3 ? strokePixel(u_buf, p) : texelFetch(u_buf, p, 0)) * u_previewOpacity;
+        if (u_tipRadius > 0.0) {
+            vec2 segment = u_tip.zw - u_tip.xy;
+            vec2 delta = gl_FragCoord.xy - u_tip.xy;
+            float t = clamp(dot(delta, segment) / max(dot(segment, segment), 0.0001), 0.0, 1.0);
+            float edge = length(delta - segment * t) / u_tipRadius;
+            float alpha = u_tipColor.a * u_previewOpacity * (1.0 - smoothstep(0.55, 1.0, edge));
+            // Never accumulate speculative opacity on top of the real pigment.
+            if (alpha > b.a) b = vec4(u_tipColor.rgb * alpha, alpha);
         }
+        if (u_preview == 2) l *= 1.0 - b.a;
+        else l = paintStroke(l, b, u_strokeMode, u_strokeStrength);
     }
     o = compositeG(u_mode, d, l * f, u_gamma);
 }

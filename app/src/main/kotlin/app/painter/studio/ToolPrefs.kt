@@ -2,6 +2,7 @@ package app.painter.studio
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import app.painter.core.color.Rgba
 import app.painter.core.material.MaterialKind
 import app.painter.core.material.MaterialMode
@@ -27,14 +28,14 @@ class ToolPrefs(context: Context) {
     var color: Rgba
         get() = ToolPrefsCodec.decodeColor(prefs.getString(KEY_COLOR, null)) ?: Rgba.BLACK
         set(value) {
-            prefs.edit().putString(KEY_COLOR, ToolPrefsCodec.encodeColor(value)).apply()
+            prefs.edit { putString(KEY_COLOR, ToolPrefsCodec.encodeColor(value)) }
         }
 
     /** Swatches of the palette tab, empty when nothing has been saved yet. */
     var palette: List<Rgba>
         get() = ToolPrefsCodec.decodePalette(prefs.getString(KEY_PALETTE, null))
         set(value) {
-            prefs.edit().putString(KEY_PALETTE, ToolPrefsCodec.encodePalette(value)).apply()
+            prefs.edit { putString(KEY_PALETTE, ToolPrefsCodec.encodePalette(value)) }
         }
 
     /** Preset id last selected in [mode]; null when never saved or when [mode] paints with no preset. */
@@ -48,32 +49,32 @@ class ToolPrefs(context: Context) {
 
     /** Stores the preset (null for a mode without one) and the user's size/opacity of [mode]. */
     fun saveBrush(mode: BrushModeUi, id: String?, size: Float, opacity: Float) {
-        val edit = prefs.edit()
-            .putFloat(key(mode, KEY_SIZE), size)
-            .putFloat(key(mode, KEY_OPACITY), opacity)
-        if (id.isNullOrEmpty()) edit.remove(key(mode, KEY_ID)) else edit.putString(key(mode, KEY_ID), id)
-        edit.apply()
+        prefs.edit {
+            putFloat(key(mode, KEY_SIZE), size)
+            putFloat(key(mode, KEY_OPACITY), opacity)
+            if (id.isNullOrEmpty()) remove(key(mode, KEY_ID)) else putString(key(mode, KEY_ID), id)
+        }
     }
 
     /** Studio backdrop around the canvas: light #D0D0D0 instead of the default dark #2B2B2B. */
     var lightBackground: Boolean
         get() = prefs.getBoolean(KEY_LIGHT_BG, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_LIGHT_BG, value).apply()
+            prefs.edit { putBoolean(KEY_LIGHT_BG, value) }
         }
 
     /** True when a finger double tap fits the canvas (default on, spec/tools/m0-m1-tools.md T1). */
     var doubleTapFits: Boolean
         get() = prefs.getBoolean(KEY_DOUBLE_TAP_FIT, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_DOUBLE_TAP_FIT, value).apply()
+            prefs.edit { putBoolean(KEY_DOUBLE_TAP_FIT, value) }
         }
 
     /** Records a timelapse frame after each change (M3, off by default). */
     var timelapseEnabled: Boolean
         get() = prefs.getBoolean(KEY_TIMELAPSE, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_TIMELAPSE, value).apply()
+            prefs.edit { putBoolean(KEY_TIMELAPSE, value) }
         }
 
     /**
@@ -89,22 +90,22 @@ class ToolPrefs(context: Context) {
             spacing = prefs.floatOrNull(KEY_MATERIAL_SPACING),
         )
         set(value) {
-            val edit = prefs.edit()
-            if (value == null) {
-                edit.remove(KEY_MATERIAL_KIND)
-                    .remove(KEY_MATERIAL_SIZE)
-                    .remove(KEY_MATERIAL_ROTATION)
-                    .remove(KEY_MATERIAL_OPACITY)
-                    .remove(KEY_MATERIAL_SPACING)
-            } else {
-                val spec = MaterialPrefsCodec.clamp(value)
-                edit.putString(KEY_MATERIAL_KIND, MaterialPrefsCodec.encodeKind(spec.kind))
-                    .putFloat(KEY_MATERIAL_SIZE, spec.size)
-                    .putFloat(KEY_MATERIAL_ROTATION, spec.rotationDeg)
-                    .putFloat(KEY_MATERIAL_OPACITY, spec.opacity)
-                    .putFloat(KEY_MATERIAL_SPACING, spec.spacing)
+            prefs.edit {
+                if (value == null) {
+                    remove(KEY_MATERIAL_KIND)
+                        .remove(KEY_MATERIAL_SIZE)
+                        .remove(KEY_MATERIAL_ROTATION)
+                        .remove(KEY_MATERIAL_OPACITY)
+                        .remove(KEY_MATERIAL_SPACING)
+                } else {
+                    val spec = MaterialPrefsCodec.clamp(value)
+                    putString(KEY_MATERIAL_KIND, MaterialPrefsCodec.encodeKind(spec.kind))
+                        .putFloat(KEY_MATERIAL_SIZE, spec.size)
+                        .putFloat(KEY_MATERIAL_ROTATION, spec.rotationDeg)
+                        .putFloat(KEY_MATERIAL_OPACITY, spec.opacity)
+                        .putFloat(KEY_MATERIAL_SPACING, spec.spacing)
+                }
             }
-            edit.apply()
         }
 
     /** Paint or stamp mode last confirmed in the material dialog. */
@@ -112,7 +113,7 @@ class ToolPrefs(context: Context) {
         get() = MaterialPrefsCodec.decodeMode(prefs.getString(KEY_MATERIAL_MODE, null))
             ?: MaterialMode.PAINT
         set(value) {
-            prefs.edit().putString(KEY_MATERIAL_MODE, MaterialPrefsCodec.encodeMode(value)).apply()
+            prefs.edit { putString(KEY_MATERIAL_MODE, MaterialPrefsCodec.encodeMode(value)) }
         }
 
     /** Materials starred in the material dialog. */
@@ -123,9 +124,9 @@ class ToolPrefs(context: Context) {
         ).toSet()
         set(value) {
             val ordered = MaterialKind.entries.filter { it in value }
-            prefs.edit()
-                .putString(KEY_MATERIAL_FAVOURITES, MaterialPrefsCodec.encodeKinds(ordered))
-                .apply()
+            prefs.edit {
+                putString(KEY_MATERIAL_FAVOURITES, MaterialPrefsCodec.encodeKinds(ordered))
+            }
         }
 
     /** Last used materials, newest first, at most [MaterialPrefsCodec.MAX_RECENT]. */
@@ -135,9 +136,9 @@ class ToolPrefs(context: Context) {
             MaterialPrefsCodec.MAX_RECENT,
         )
         set(value) {
-            prefs.edit()
-                .putString(KEY_MATERIAL_RECENT, MaterialPrefsCodec.encodeKinds(value.take(MaterialPrefsCodec.MAX_RECENT)))
-                .apply()
+            prefs.edit {
+                putString(KEY_MATERIAL_RECENT, MaterialPrefsCodec.encodeKinds(value.take(MaterialPrefsCodec.MAX_RECENT)))
+            }
         }
 
     private fun key(mode: BrushModeUi, field: String) = "brush.${mode.name.lowercase(Locale.ROOT)}.$field"

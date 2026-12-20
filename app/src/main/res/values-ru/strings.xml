@@ -52,20 +52,11 @@
     <string name="layer_lock">Заблокировать слой</string>
     <string name="layer_locked">Заблокирован</string>
     <string name="color_tag">Цветовая метка</string>
-    <string name="tag_none">Нет</string>
-    <string name="tag_red">Красная</string>
-    <string name="tag_orange">Оранжевая</string>
-    <string name="tag_yellow">Жёлтая</string>
-    <string name="tag_green">Зелёная</string>
-    <string name="tag_blue">Синяя</string>
-    <string name="tag_violet">Фиолетовая</string>
-    <string name="tag_gray">Серая</string>
     <string name="group_layers">Сгруппировать</string>
     <string name="ungroup_layers">Разгруппировать</string>
     <string name="group_default_name">Группа %1$d</string>
     <string name="group_expand">Развернуть группу</string>
     <string name="group_collapse">Свернуть группу</string>
-    <string name="add_mask">Добавить маску</string>
     <string name="mask_reveal_all">Показать всё</string>
     <string name="mask_hide_all">Скрыть всё</string>
     <string name="mask_from_alpha">По альфе слоя</string>
@@ -78,8 +69,6 @@
     <string name="mask_thumbnail">Маска</string>
     <string name="set_reference">Сделать образцом</string>
     <string name="clear_reference">Снять образец</string>
-    <string name="reference">Образец</string>
-    <string name="layer_active_mask">Правка маски</string>
     <string name="red">Красный</string>
     <string name="green">Зелёный</string>
     <string name="blue">Синий</string>
@@ -217,7 +206,6 @@
     <string name="brush_editor_harmony_curvy">Волнистый</string>
     <string name="brush_editor_harmony_grid">Сетка</string>
     <string name="brush_editor_double_body_color">Цвет тела</string>
-    <string name="brush_editor_double_brush_color">Цвет кисти</string>
     <string name="brush_editor_double_shadow_color">Цвет тени</string>
     <string name="brush_editor_double_shadow_size">Размер тени</string>
     <string name="brush_editor_double_distance">Смещение тени</string>
@@ -680,7 +668,6 @@
     <string name="adjust_luminance_only">Только светлота</string>
     <string name="adjust_tint_color">Цвет тонирования</string>
     <string name="adjust_color">Цвет</string>
-    <string name="adjust_hex_color">Цвет HEX (RRGGBB)</string>
     <string name="adjust_kind_brightness_contrast">Яркость/Контраст</string>
     <string name="adjust_kind_exposure">Экспозиция</string>
     <string name="adjust_kind_hue_saturation">Цветовой тон/Насыщенность</string>
@@ -754,8 +741,6 @@
     <string name="video_convert_message">Кадров: %1$d. Анимация становится таймлайном 60 кадр/с; каждый кадр сохранит длительность. Режим видео необратим в интерфейсе; слои кадров сохраняются.</string>
     <string name="video_convert_pingpong">Пинг-понг разворачивается в линейную последовательность.</string>
     <string name="video_convert_confirm">Преобразовать</string>
-    <string name="video_play_unavailable">Воспроизведение пока недоступно</string>
-    <string name="video_readonly_note">Только просмотр. Воспроизведение, редактирование и экспорт появятся в следующих обновлениях.</string>
     <string name="video_time">%1$s / %2$s</string>
     <string name="video_scrub">Бегунок таймлайна</string>
     <string name="video_clip_accessible">%1$s, %2$s</string>
@@ -773,7 +758,12 @@
     <string name="video_export_action">Экспорт MP4…</string>
     <string name="video_export_title">Экспорт видео</string>
     <string name="video_export_duration">Длительность: %1$s</string>
-    <string name="video_export_frames">%1$d кадров при %2$d кадрах/с</string>
+    <plurals name="video_export_frames">
+        <item quantity="one">%1$d кадр при %2$d кадр/с</item>
+        <item quantity="few">%1$d кадра при %2$d кадр/с</item>
+        <item quantity="many">%1$d кадров при %2$d кадр/с</item>
+        <item quantity="other">%1$d кадра при %2$d кадр/с</item>
+    </plurals>
     <string name="video_export_format">Формат: MP4 · H.264 + AAC</string>
     <string name="video_export_audio_note">Звук сводится в стерео 48 кГц; общая громкость учитывается. Звук после конца видео обрезается.</string>
     <string name="video_export_quality">Разрешение</string>
