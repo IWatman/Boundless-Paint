@@ -163,7 +163,7 @@ fun NewCanvasScreen(
             }
             Text(
                 if (wValid && hValid) {
-                    stringResource(R.string.max_layers, layerLimitFor(w!!, h!!))
+                    stringResource(R.string.max_layers, layerLimitFor(w, h))
                 } else {
                     stringResource(R.string.size_range, CanvasSideRange.first, CanvasSideRange.last)
                 },

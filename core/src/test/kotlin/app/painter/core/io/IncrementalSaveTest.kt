@@ -372,7 +372,7 @@ class IncrementalSaveTest {
             byteArrayOf(4, 5, 6)
         }
         assertNotNull(seen)
-        assertEquals(0.1f, (seen!!.findNode("a") as RasterLayer).pixels.get(TileKey(0, 0))!![0], 1e-2f)
+        assertEquals(0.1f, (seen.findNode("a") as RasterLayer).pixels.get(TileKey(0, 0))!![0], 1e-2f)
         assertContentEquals(byteArrayOf(4, 5, 6), bytes(File(dir, "thumb.png")))
         assertContentEquals(before, bytes(File(dir, "layers/a/tiles.bin")))
         assertFalse(File(dir, "thumb.png.tmp").exists())

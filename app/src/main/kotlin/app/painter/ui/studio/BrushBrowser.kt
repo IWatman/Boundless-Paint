@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,6 +85,7 @@ internal fun BrushBrowser(state: StudioUiState, actions: StudioActions, modifier
     val categories = state.brushCategories
     if (categories.isEmpty()) return
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var importAsTexture by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -98,13 +100,13 @@ internal fun BrushBrowser(state: StudioUiState, actions: StudioActions, modifier
                 return@launch
             }
             val count = runCatching { actions.importBrush(name, bytes, importAsTexture) }.getOrElse {
-                Toast.makeText(context, it.message ?: context.getString(R.string.brush_import_failed), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, it.message ?: resources.getString(R.string.brush_import_failed), Toast.LENGTH_LONG).show()
                 return@launch
             }
             val message = if (count > 0) {
-                context.resources.getQuantityString(R.plurals.brush_imported, count, count)
+                resources.getQuantityString(R.plurals.brush_imported, count, count)
             } else {
-                context.getString(R.string.brush_import_empty)
+                resources.getString(R.string.brush_import_empty)
             }
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }

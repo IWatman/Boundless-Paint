@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,13 +62,13 @@ fun PatternQuiltDialog(
     onApply: (QuiltSpec, Rgba, Rgba, Float) -> Unit,
 ) {
     var kind by remember { mutableStateOf(PatternKind.CHECKS) }
-    var tileSize by remember { mutableStateOf(64f) }
-    var rotation by remember { mutableStateOf(0f) }
+    var tileSize by remember { mutableFloatStateOf(64f) }
+    var rotation by remember { mutableFloatStateOf(0f) }
     var invert by remember { mutableStateOf(false) }
-    var opacity by remember { mutableStateOf(1f) }
-    var rows by remember { mutableStateOf(QuiltSpec.DEFAULT_ROWS.toFloat()) }
-    var columns by remember { mutableStateOf(QuiltSpec.DEFAULT_COLUMNS.toFloat()) }
-    var gap by remember { mutableStateOf(QuiltSpec.DEFAULT_GAP) }
+    var opacity by remember { mutableFloatStateOf(1f) }
+    var rows by remember { mutableFloatStateOf(QuiltSpec.DEFAULT_ROWS.toFloat()) }
+    var columns by remember { mutableFloatStateOf(QuiltSpec.DEFAULT_COLUMNS.toFloat()) }
+    var gap by remember { mutableFloatStateOf(QuiltSpec.DEFAULT_GAP) }
     var editing by remember { mutableStateOf(PatternColorRole.BACKGROUND) }
     // The two colours are kept as HSV so that hue survives a trip through zero saturation or brightness.
     val alpha = ink.a.coerceIn(0f, 1f)

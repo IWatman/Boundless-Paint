@@ -27,7 +27,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -132,7 +132,7 @@ internal fun ColorPanel(state: StudioUiState, actions: StudioActions, modifier: 
                     onClick = { actions.addColorToPalette(state.color) },
                 )
             }
-            TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
+            PrimaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
                 listOf(R.string.tab_wheel, R.string.tab_sliders, R.string.tab_palette).forEachIndexed { i, res ->
                     Tab(
                         selected = tab == i,
@@ -231,6 +231,20 @@ private fun ColorSliders(
     onRgba: (Rgba, Boolean) -> Unit,
 ) {
     var rgbMode by rememberSaveable { mutableStateOf(false) }
+    // A tap changes and finishes the slider before Compose can supply the new color.
+    var pending by remember { mutableStateOf<Rgba?>(null) }
+    fun previewHsv(next: HsvUi) {
+        pending = next.toRgba(color.a)
+        onHsv(next, false)
+    }
+    fun previewRgb(next: Rgba) {
+        pending = next
+        onRgba(next, false)
+    }
+    val finish = {
+        pending?.let { onRgba(it, true) }
+        pending = null
+    }
     Column {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SegmentedButton(
@@ -247,33 +261,33 @@ private fun ColorSliders(
         Spacer(Modifier.height(8.dp))
         if (!rgbMode) {
             LinearSlider(
-                stringResource(R.string.hue), hsv.h, { onHsv(hsv.copy(h = it), false) },
+                stringResource(R.string.hue), hsv.h, { previewHsv(hsv.copy(h = it)) },
                 valueRange = 0f..360f, step = 1f, unit = "°",
-                onValueChangeFinished = { onHsv(hsv, true) },
+                onValueChangeFinished = finish,
             )
             LinearSlider(
-                stringResource(R.string.saturation), hsv.s, { onHsv(hsv.copy(s = it), false) },
+                stringResource(R.string.saturation), hsv.s, { previewHsv(hsv.copy(s = it)) },
                 unit = "%", displayScale = 100f,
-                onValueChangeFinished = { onHsv(hsv, true) },
+                onValueChangeFinished = finish,
             )
             LinearSlider(
-                stringResource(R.string.brightness), hsv.v, { onHsv(hsv.copy(v = it), false) },
+                stringResource(R.string.brightness), hsv.v, { previewHsv(hsv.copy(v = it)) },
                 unit = "%", displayScale = 100f,
-                onValueChangeFinished = { onHsv(hsv, true) },
+                onValueChangeFinished = finish,
             )
         } else {
             val step = 1f / 255f
             LinearSlider(
-                stringResource(R.string.red), color.r, { onRgba(color.copy(r = it), false) },
-                step = step, displayScale = 255f, onValueChangeFinished = { onRgba(color, true) },
+                stringResource(R.string.red), color.r, { previewRgb(color.copy(r = it)) },
+                step = step, displayScale = 255f, onValueChangeFinished = finish,
             )
             LinearSlider(
-                stringResource(R.string.green), color.g, { onRgba(color.copy(g = it), false) },
-                step = step, displayScale = 255f, onValueChangeFinished = { onRgba(color, true) },
+                stringResource(R.string.green), color.g, { previewRgb(color.copy(g = it)) },
+                step = step, displayScale = 255f, onValueChangeFinished = finish,
             )
             LinearSlider(
-                stringResource(R.string.blue), color.b, { onRgba(color.copy(b = it), false) },
-                step = step, displayScale = 255f, onValueChangeFinished = { onRgba(color, true) },
+                stringResource(R.string.blue), color.b, { previewRgb(color.copy(b = it)) },
+                step = step, displayScale = 255f, onValueChangeFinished = finish,
             )
         }
         val hex = color.toHexString()

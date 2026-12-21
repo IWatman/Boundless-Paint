@@ -16,6 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,7 +83,7 @@ fun ResizeCanvasDialog(
     var width by remember { mutableStateOf(docW.toString()) }
     var height by remember { mutableStateOf(docH.toString()) }
     var scale by remember { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf(4) }
+    var anchor by remember { mutableIntStateOf(4) }
     val anchors = listOf(0f to 0f, 0.5f to 0f, 1f to 0f, 0f to 0.5f, 0.5f to 0.5f, 1f to 0.5f, 0f to 1f, 0.5f to 1f, 1f to 1f)
     val w = width.toIntOrNull()
     val h = height.toIntOrNull()
@@ -134,7 +136,7 @@ fun ResizeCanvasDialog(
 /** Straighten dialog: rotate the artwork by a small angle inside the same canvas. */
 @Composable
 fun StraightenDialog(onDismiss: () -> Unit, onConfirm: (Float) -> Unit) {
-    var angle by remember { mutableStateOf(0f) }
+    var angle by remember { mutableFloatStateOf(0f) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.canvas_straighten)) },

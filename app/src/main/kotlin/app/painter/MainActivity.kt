@@ -24,8 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import app.painter.drive.DriveAuthController
@@ -143,6 +143,7 @@ private fun App(vm: StudioViewModel, updateVm: UpdateViewModel) {
     val updateState by updateVm.state.collectAsState()
     val drive by vm.driveState.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = LocalResources.current
     val importPsd = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val bytes = withContext(Dispatchers.IO) {
@@ -152,7 +153,7 @@ private fun App(vm: StudioViewModel, updateVm: UpdateViewModel) {
                 Toast.makeText(context, R.string.psd_import_failed, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            val fallbackName = "${context.getString(R.string.imported_psd_name)}.psd"
+            val fallbackName = "${resources.getString(R.string.imported_psd_name)}.psd"
             val name = uri.lastPathSegment?.substringAfterLast('/') ?: fallbackName
             runCatching { vm.importPsd(name, bytes) }
                 .onSuccess { id ->
@@ -188,8 +189,8 @@ private fun App(vm: StudioViewModel, updateVm: UpdateViewModel) {
             runCatching { vm.openDocument(id) }
                 .onSuccess { screen = Screen.STUDIO }
                 .onFailure {
-                    val reason = it.message ?: context.getString(R.string.unknown_error)
-                    Toast.makeText(context, context.getString(R.string.open_project_failed, reason), Toast.LENGTH_LONG).show()
+                    val reason = it.message ?: resources.getString(R.string.unknown_error)
+                    Toast.makeText(context, resources.getString(R.string.open_project_failed, reason), Toast.LENGTH_LONG).show()
                 }
         }
     }
@@ -214,16 +215,15 @@ private fun App(vm: StudioViewModel, updateVm: UpdateViewModel) {
             onBack = { screen = Screen.HOME },
         )
         Screen.NEW -> {
-            val cfg = LocalConfiguration.current
-            val density = LocalDensity.current.density
+            val windowSize = LocalWindowInfo.current.containerSize
             NewCanvasScreen(
                 onCreate = { name, w, h ->
                     scope.launch {
                         if (vm.createDocument(name, w, h)) screen = Screen.STUDIO
                     }
                 },
-                screenW = (cfg.screenWidthDp * density).toInt(),
-                screenH = (cfg.screenHeightDp * density).toInt(),
+                screenW = windowSize.width,
+                screenH = windowSize.height,
                 layerLimitFor = vm::layerLimitFor,
                 onBack = { screen = Screen.HOME },
             )
@@ -261,6 +261,7 @@ private fun Studio(vm: StudioViewModel, drive: DriveUiState) {
     val psdRequest by vm.psdRequest.collectAsState()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = LocalResources.current
 
     // The dialog picks format/quality/transparency (spec T10); the result is written when the picker returns.
     val writeExport: (android.net.Uri?) -> Unit = { uri ->
@@ -382,7 +383,7 @@ private fun Studio(vm: StudioViewModel, drive: DriveUiState) {
                     context.cacheDir,
                     vm.documentName,
                     bytes,
-                    context.getString(R.string.drawing_default_name),
+                    resources.getString(R.string.drawing_default_name),
                 )
             }
             ImageShare.send(context, file)

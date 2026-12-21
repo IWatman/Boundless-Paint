@@ -351,7 +351,7 @@ class MaskKernel(
                             blend(data, i, cov * peak, opac, m, r, g, b, 1f)
                         } else if (blendHead(shift, pyr!!, level, su, sv, rgbaTmp!!, colTmp!!)) {
                             // Colour stamp (§1.13): the dab colour is the sampled head pixel, shifted once per stroke.
-                            blend(data, i, cov * peak, opac, m, colTmp!![0], colTmp!![1], colTmp!![2], 1f)
+                            blend(data, i, cov * peak, opac, m, colTmp[0], colTmp[1], colTmp[2], 1f)
                         }
                     }
                 }

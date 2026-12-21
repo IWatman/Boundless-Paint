@@ -146,7 +146,7 @@ internal fun VideoExportDialog(
                             for (choice in row) {
                                 ToggleChip(
                                     label = videoExportChoiceLabel(choice),
-                                    checked = choice.longSide == active?.longSide && choice.fps == active?.fps,
+                                    checked = choice.longSide == active?.longSide && choice.fps == active.fps,
                                     enabled = choice.supported,
                                     onToggle = { selected = choice },
                                 )

@@ -2,12 +2,11 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
 // Single version source; CI passes -PappVersion=<tag without v>.
-val appVersion = (findProperty("appVersion") as String?) ?: "0.6.6"
+val appVersion = (findProperty("appVersion") as String?) ?: "0.6.7"
 val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (major, minor, patch) ->
     major * 10000 + minor * 100 + patch
 }
@@ -24,12 +23,14 @@ val keystoreProperties: Properties? = if (keystorePropertiesFile.isFile) {
 
 android {
     namespace = "app.painter"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "app.painter"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersion
         buildConfigField("String", "UPDATE_REPO", "\"IWatman/Boundless-Paint\"")
@@ -62,11 +63,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     // GPU parity tests read the CPU-generated vectors (core/src/test/resources/vectors/*.json).
-    sourceSets["androidTest"].assets.srcDir("../core/src/test/resources")
+    sourceSets["androidTest"].assets.directories.add("../core/src/test/resources")
 
     buildFeatures {
         compose = true

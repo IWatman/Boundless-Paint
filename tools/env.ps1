@@ -15,5 +15,8 @@ $env:GRADLE_USER_HOME = "$root\.tools\gradle"
 $env:ANDROID_AVD_HOME = "$root\.tools\avd"
 $env:ANDROID_EMULATOR_HOME = "$root\.tools"
 $env:PAINTER_EMU_SDK = "$root\.tools\android-sdk"
-$env:Path = "$root\.venv\Scripts;$root\.tools\gradle-8.11.1\bin;$root\.tools\android-sdk\platform-tools;$root\.tools\android-sdk\emulator;$env:JAVA_HOME\bin;$env:Path"
+$env:Path = "$root\.venv\Scripts;$root\.tools\android-sdk\platform-tools;$root\.tools\android-sdk\emulator;$env:JAVA_HOME\bin;$env:Path"
+# Always run the wrapper from this checkout so local builds use the same Gradle as CI.
+function Invoke-PainterGradle { & "$env:PAINTER_ROOT\gradlew.bat" @args }
+Set-Alias -Name gradle -Value Invoke-PainterGradle -Scope Local
 Write-Host "Painter env: GRADLE_USER_HOME=$env:GRADLE_USER_HOME AVD=$env:ANDROID_AVD_HOME"

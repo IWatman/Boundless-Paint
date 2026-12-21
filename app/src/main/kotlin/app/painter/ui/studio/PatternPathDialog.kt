@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,11 +43,11 @@ fun PatternPathDialog(
     onApply: (PatternPathSpec, Rgba, Rgba) -> Unit,
 ) {
     var kind by remember { mutableStateOf(PatternKind.CHECKS) }
-    var spacing by remember { mutableStateOf(PatternPathSpec.DEFAULT_SPACING) }
-    var scale by remember { mutableStateOf(PatternPathSpec.DEFAULT_SCALE) }
+    var spacing by remember { mutableFloatStateOf(PatternPathSpec.DEFAULT_SPACING) }
+    var scale by remember { mutableFloatStateOf(PatternPathSpec.DEFAULT_SCALE) }
     var followTangent by remember { mutableStateOf(true) }
-    var angle by remember { mutableStateOf(0f) }
-    var opacity by remember { mutableStateOf(1f) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    var opacity by remember { mutableFloatStateOf(1f) }
     var invert by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(PatternColorRole.BACKGROUND) }
     // The two colours are kept as HSV so that hue survives a trip through zero saturation or brightness.

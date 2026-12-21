@@ -51,10 +51,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -467,18 +470,19 @@ private fun VideoAudioBar(video: VideoUi, actions: StudioActions) {
 /** One 0..1 gain slider with a local drag value; the model is updated once, on release. */
 @Composable
 private fun AudioVolumeSlider(label: String, value: Float, onChange: (Float) -> Unit) {
-    var local by remember(label, value) { mutableStateOf(value.coerceIn(0f, 1f)) }
+    var local by remember(label, value) { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val sliderState = rememberSliderState(local, trackRange = 0f..1f)
+        sliderState.value = local
         Slider(
-            value = local,
+            state = sliderState,
             onValueChange = { local = it },
             onValueChangeFinished = { onChange(local) },
-            valueRange = 0f..1f,
             modifier = Modifier.width(96.dp).padding(horizontal = 4.dp),
         )
         Text(
@@ -617,9 +621,9 @@ private fun AudioClipBox(
     actions: StudioActions,
     modifier: Modifier = Modifier,
 ) {
-    var dragOffsetPx by remember(clip.id) { mutableStateOf(0f) }
-    var trimStartDuration by remember(clip.id) { mutableStateOf(clip.durationTicks) }
-    var trimDragPx by remember(clip.id) { mutableStateOf(0f) }
+    var dragOffsetPx by remember(clip.id) { mutableFloatStateOf(0f) }
+    var trimStartDuration by remember(clip.id) { mutableLongStateOf(clip.durationTicks) }
+    var trimDragPx by remember(clip.id) { mutableFloatStateOf(0f) }
     val currentClip by rememberUpdatedState(clip)
     val currentSnapEnabled by rememberUpdatedState(snapEnabled)
     val currentSnapTargets by rememberUpdatedState(snapTargets)
@@ -968,9 +972,9 @@ private fun VideoClipBox(
     actions: StudioActions,
     modifier: Modifier = Modifier,
 ) {
-    var dragOffsetPx by remember(clip.id) { mutableStateOf(0f) }
-    var trimStartDuration by remember(clip.id) { mutableStateOf(clip.durationTicks) }
-    var trimDragPx by remember(clip.id) { mutableStateOf(0f) }
+    var dragOffsetPx by remember(clip.id) { mutableFloatStateOf(0f) }
+    var trimStartDuration by remember(clip.id) { mutableLongStateOf(clip.durationTicks) }
+    var trimDragPx by remember(clip.id) { mutableFloatStateOf(0f) }
     val currentClip by rememberUpdatedState(clip)
     val currentSnapEnabled by rememberUpdatedState(snapEnabled)
     val currentSnapTargets by rememberUpdatedState(snapTargets)

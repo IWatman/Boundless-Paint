@@ -3987,7 +3987,7 @@ class StudioViewModel(
         val includeAudio = options.includeAudio && audio != null && audio.clips.isNotEmpty() && !audio.muted
         val projectDir = store.dirFor(doc.id)
         if (includeAudio) {
-            val missing = AudioTimeline.missingClips(audio!!) { File(projectDir, it).isFile }
+            val missing = AudioTimeline.missingClips(audio) { File(projectDir, it).isFile }
             if (missing.isNotEmpty()) {
                 publishVideoExportFailure(
                     uiString(R.string.video_audio_missing_file, missing.first().name),
@@ -4019,7 +4019,7 @@ class StudioViewModel(
                     withContext(Dispatchers.IO) {
                         AudioMixer.prepare(
                             projectDir = projectDir,
-                            audio = audio!!,
+                            audio = audio,
                             durationTicks = durationTicks,
                             cacheDir = getApplication<Application>().cacheDir,
                             checkCancelled = {
@@ -4776,7 +4776,7 @@ class StudioViewModel(
             _state.update { it.copy(animation = null) }
             return
         }
-        val frames = if (usesTrack) Video.frames(doc, track!!) else Animation.frames(doc)
+        val frames = if (usesTrack) Video.frames(doc, track) else Animation.frames(doc)
         if (frames.isEmpty()) {
             onionSignature = null
             onionCache = emptyList()
@@ -5179,7 +5179,7 @@ class StudioViewModel(
     /** Normalizes [deg] to 0–360 and snaps it to a multiple of 45° when it is within 3° of one. */
     private fun snapAngle(deg: Float): Float {
         val norm = ((deg % 360f) + 360f) % 360f
-        val snapped = (Math.round(norm / 45f) * 45f).toFloat()
+        val snapped = Math.round(norm / 45f) * 45f
         return if (kotlin.math.abs(snapped - norm) <= 3f) snapped % 360f else norm
     }
 
@@ -5525,11 +5525,7 @@ class StudioViewModel(
 
     /** Encodes the flattened image; used by the activity after the user picked a destination. */
     suspend fun encodeComposite(format: Bitmap.CompressFormat, quality: Int, transparent: Boolean): ByteArray =
-        withContext(Dispatchers.Default) {
-            val grid = Compositor.flatten(doc, includePaper = !transparent)
-            val bmp = gridToBitmap(grid, doc.width, doc.height)
-            ByteArrayOutputStream().use { out -> bmp.compress(format, quality, out); out.toByteArray() }
-        }
+        doc.encodeBitmap(format, quality, transparent)
 
     /** CMYK TIFF for the M4 export option (8-bit, uncompressed, paper composited). */
     suspend fun encodeCmyk(): ByteArray = withContext(Dispatchers.Default) {
@@ -5836,16 +5832,10 @@ class StudioViewModel(
     override fun driveSaveDrawing() = driveOperation {
         val repo = drive ?: throw DriveException(0, uiString(R.string.drive_unavailable))
         if (_driveState.value.account == null) throw DriveException(0, uiString(R.string.drive_not_connected))
-        val png = withContext(Dispatchers.Default) {
-            val grid = Compositor.flatten(doc, includePaper = true)
-            val bitmap = gridToBitmap(grid, doc.width, doc.height)
-            ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                out.toByteArray()
-            }
-        }
+        val drawing = doc
+        val png = drawing.encodeBitmap(Bitmap.CompressFormat.PNG, 100, transparent = false)
         val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date())
-        val name = driveFileName(doc.name) + " " + stamp + ".png"
+        val name = driveFileName(drawing.name) + " " + stamp + ".png"
         val file = repo.uploadDrawing(name, "image/png", png)
         _driveState.update { it.copy(lastSyncMs = repo.lastSyncMs) }
         uiString(R.string.drive_drawing_saved, file.name)
@@ -6362,7 +6352,7 @@ class StudioViewModel(
         val sig = ArrayList<Long>(keys.size * 2)
         for (k in keys) {
             val t = m.get(k) ?: continue
-            sig.add((k.packed.toLong() shl 32) or (t.version and 0xFFFF_FFFFL))
+            sig.add((k.packed shl 32) or (t.version and 0xFFFF_FFFFL))
             sig.add(System.identityHashCode(t).toLong())
         }
         return sig
@@ -6473,7 +6463,6 @@ class StudioViewModel(
         audioMixJob?.cancel()
         audioMixJob = null
         audioPreview.release()
-        super.onCleared()
     }
 }
 

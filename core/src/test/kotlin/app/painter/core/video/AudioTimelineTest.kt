@@ -32,8 +32,8 @@ class AudioTimelineTest {
         assertEquals(listOf("b"), one.audio!!.clips.map { it.id })
         val two = AudioTimeline.insert(one, clip("a", start = -10L, duration = 30L))
         assertEquals(listOf("a", "b"), two.audio!!.clips.map { it.id })
-        assertEquals(0L, two.audio!!.clips[0].startTick)
-        assertEquals(20L, two.audio!!.clips[0].durationTicks)
+        assertEquals(0L, two.audio.clips[0].startTick)
+        assertEquals(20L, two.audio.clips[0].durationTicks)
     }
 
     @Test
@@ -59,7 +59,7 @@ class AudioTimelineTest {
         val meta = meta(clip("a"), clip("b", start = 120L))
         val trimmed = AudioTimeline.trim(meta, "a", 30L)
         assertEquals(30L, trimmed.audio!!.clips.first { it.id == "a" }.durationTicks)
-        assertEquals(120L, trimmed.audio!!.clips.first { it.id == "b" }.startTick)
+        assertEquals(120L, trimmed.audio.clips.first { it.id == "b" }.startTick)
         val deleted = AudioTimeline.trim(meta, "a", 0L)
         assertEquals(listOf("b"), deleted.audio!!.clips.map { it.id })
     }

@@ -41,7 +41,7 @@ class CatalogPresetsTest {
         val candidates = listOf(dir, dir.parentFile ?: dir).map { it.resolve("app/src/main/assets/brushes") }
         val found = candidates.firstOrNull { it.resolve("assets.json").isFile }
         assertTrue(found != null, "brushes assets not found relative to ${dir.absolutePath}: $candidates")
-        return found!!
+        return found
     }
 
     /** Every `presets/<category>/<id>.json`, sorted; `index.json` is not a brush. */
@@ -127,7 +127,7 @@ class CatalogPresetsTest {
             // The `effects` category is the S6 filter engine: a kind plus a strength, run over the layer.
             val filter = BrushIO.decode(f.readText()).params.special as? FilterBrushParams
             assertTrue(filter != null, "${f.path}: effects presets must use FilterBrushParams")
-            assertTrue(!filter!!.onStroke, "${f.path}: the filter must run off the stroke")
+            assertTrue(!filter.onStroke, "${f.path}: the filter must run off the stroke")
             assertTrue(filter.strength in 0f..1f, "${f.path}: filter strength out of 0..1: ${filter.strength}")
         }
     }

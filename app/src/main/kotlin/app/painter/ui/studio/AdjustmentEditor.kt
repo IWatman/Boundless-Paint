@@ -16,7 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -164,7 +164,7 @@ internal fun AdjustSwitch(label: String, checked: Boolean, onCheckedChange: (Boo
 /** Tab row selecting one of [labels] (channels of levels/curves, tonal ranges of colour balance). */
 @Composable
 internal fun AdjustTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    TabRow(selectedTabIndex = selected, containerColor = Color.Transparent) {
+    PrimaryTabRow(selectedTabIndex = selected, containerColor = Color.Transparent) {
         labels.forEachIndexed { i, label ->
             Tab(
                 selected = selected == i,

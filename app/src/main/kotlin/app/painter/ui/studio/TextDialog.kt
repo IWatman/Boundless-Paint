@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,7 +25,7 @@ import kotlin.math.roundToInt
 @Composable
 fun TextDialog(onDismiss: () -> Unit, onConfirm: (String, Float) -> Unit) {
     var text by remember { mutableStateOf("") }
-    var size by remember { mutableStateOf(96f) }
+    var size by remember { mutableFloatStateOf(96f) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.tool_text)) },

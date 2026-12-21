@@ -9,6 +9,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,10 +93,11 @@ fun GradientBar(gradient: GradientUi, actions: StudioActions, modifier: Modifier
             ToggleChip(stringResource(R.string.gradient_reverse), gradient.reverse) {
                 actions.setGradientReverse(!gradient.reverse)
             }
+            val sliderState = rememberSliderState(gradient.opacity, trackRange = 0f..1f)
+            sliderState.value = gradient.opacity
             Slider(
-                value = gradient.opacity,
+                state = sliderState,
                 onValueChange = actions::setGradientOpacity,
-                valueRange = 0f..1f,
                 modifier = Modifier.width(120.dp),
             )
             Text(

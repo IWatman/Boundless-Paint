@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,10 +84,10 @@ fun MaterialDialog(
     onPaint: (MaterialSpec) -> Unit,
 ) {
     var kind by remember(initial) { mutableStateOf(initial?.kind ?: MaterialKind.BALLOON) }
-    var size by remember(initial) { mutableStateOf(initial?.size ?: MaterialSpec.DEFAULT_SIZE) }
-    var rotation by remember(initial) { mutableStateOf(initial?.rotationDeg ?: MaterialSpec.DEFAULT_ROTATION) }
-    var opacity by remember(initial) { mutableStateOf(initial?.opacity ?: MaterialSpec.DEFAULT_OPACITY) }
-    var spacing by remember(initial) { mutableStateOf(initial?.spacing ?: MaterialSpec.DEFAULT_SPACING) }
+    var size by remember(initial) { mutableFloatStateOf(initial?.size ?: MaterialSpec.DEFAULT_SIZE) }
+    var rotation by remember(initial) { mutableFloatStateOf(initial?.rotationDeg ?: MaterialSpec.DEFAULT_ROTATION) }
+    var opacity by remember(initial) { mutableFloatStateOf(initial?.opacity ?: MaterialSpec.DEFAULT_OPACITY) }
+    var spacing by remember(initial) { mutableFloatStateOf(initial?.spacing ?: MaterialSpec.DEFAULT_SPACING) }
     var mode by remember(initial, initialMode) { mutableStateOf(initialMode) }
     // A filter without favourites would leave an empty grid, so it falls back to the full library.
     var onlyFavourites by remember(favourites.isEmpty()) { mutableStateOf(false) }

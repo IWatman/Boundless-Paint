@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,10 +103,11 @@ fun GuidesBar(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val sliderState = rememberSliderState(lazy.radius, trackRange = 0f..MAX_LAZY_RADIUS)
+                    sliderState.value = lazy.radius
                     Slider(
-                        value = lazy.radius,
+                        state = sliderState,
                         onValueChange = actions::setLazyRadius,
-                        valueRange = 0f..MAX_LAZY_RADIUS,
                         modifier = Modifier.width(120.dp),
                     )
                     Text(

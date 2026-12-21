@@ -120,7 +120,6 @@ class MergeDown private constructor(
         val parent = doc.group(parentId)
         val res = result!!
         if (res === low) {
-            low as RasterLayer
             low.pixels.clear()
             lowerBefore?.let { writeTiles(low.pixels, it) }
             low.opacity = lowerOpacity

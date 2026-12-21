@@ -1,11 +1,30 @@
 package app.painter.studio
 
 import android.graphics.Bitmap
+import app.painter.core.blend.Compositor
 import app.painter.core.color.Rgba
+import app.painter.core.doc.Document
 import app.painter.core.raster.Tile
 import app.painter.core.raster.TileGrid
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Keep the same document throughout export, even if the studio switches projects. */
+internal suspend fun Document.encodeBitmap(
+    format: Bitmap.CompressFormat,
+    quality: Int,
+    transparent: Boolean,
+): ByteArray = withContext(Dispatchers.Default) {
+    val grid = Compositor.flatten(this@encodeBitmap, includePaper = !transparent)
+    val bitmap = gridToBitmap(grid, grid.width, grid.height)
+    ByteArrayOutputStream().use { out ->
+        check(bitmap.compress(format, quality, out)) { "Bitmap compression failed" }
+        out.toByteArray()
+    }
+}
 
 /** Converts a premultiplied float tile grid into an ARGB_8888 bitmap, optionally downscaled. */
 fun gridToBitmap(grid: TileGrid, width: Int, height: Int, maxSide: Int = Int.MAX_VALUE): Bitmap {

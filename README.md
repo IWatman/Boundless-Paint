@@ -75,7 +75,7 @@ Full plan: [spec/ROADMAP.md](spec/ROADMAP.md), the finished M2 plan: [spec/PLAN-
 
 ## Building from source
 
-Windows, JDK 21 and the Android SDK (platform 36) are required. All other tools (Gradle, emulator, Python environment) live locally in the project folder, in `.tools/` and `.venv/`.
+Windows, JDK 21 and the Android SDK (platform 37.1) are required. All other tools (Gradle, emulator, Python environment) live locally in the project folder, in `.tools/` and `.venv/`.
 
 ```powershell
 . .\tools\env.ps1                                   # session environment variables

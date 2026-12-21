@@ -49,14 +49,14 @@ class AudioPreviewPlayerTest {
             var player: AudioPreviewPlayer? = null
             instrumentation.runOnMainSync {
                 player = AudioPreviewPlayer { unavailable = true }
-                assertTrue(player!!.play(mix, startMs = 250, muted = false, looping = false))
-                assertTrue(player!!.isPrepared)
-                assertTrue(player!!.positionMs() >= 0)
-                player!!.pause()
-                player!!.seekTo(500)
-                player!!.setMuted(true)
-                player!!.setMuted(false)
-                player!!.setLooping(true)
+                assertTrue(player.play(mix, startMs = 250, muted = false, looping = false))
+                assertTrue(player.isPrepared)
+                assertTrue(player.positionMs() >= 0)
+                player.pause()
+                player.seekTo(500)
+                player.setMuted(true)
+                player.setMuted(false)
+                player.setLooping(true)
             }
             instrumentation.runOnMainSync { player?.release() }
             assertFalse("the preview player reported an error", unavailable)

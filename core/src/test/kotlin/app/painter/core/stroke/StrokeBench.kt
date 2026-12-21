@@ -39,7 +39,7 @@ class StrokeBench {
             times.add((System.nanoTime() - t0) / 1e6)
             val dabs = (1000f / (params.spacing * params.size)).toInt()
             val r = Result(name, times.average(), times.max(), times.size, dabs)
-            if (round > 0 && (best == null || r.meanMs < best!!.meanMs)) best = r
+            if (round > 0 && (best == null || r.meanMs < best.meanMs)) best = r
         }
         return best!!
     }

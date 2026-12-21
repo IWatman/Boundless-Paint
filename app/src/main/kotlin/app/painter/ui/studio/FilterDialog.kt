@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -183,117 +184,117 @@ private enum class FilterKindUi(val label: Int) {
 @Composable
 fun FilterDialog(ink: Rgba, onDismiss: () -> Unit, onApply: (FilterParams) -> Unit) {
     var kind by remember { mutableStateOf(FilterKindUi.BLUR) }
-    var radius by remember { mutableStateOf(8f) }
-    var amount by remember { mutableStateOf(1f) }
-    var distance by remember { mutableStateOf(24f) }
-    var angle by remember { mutableStateOf(0f) }
-    var cell by remember { mutableStateOf(12f) }
-    var threshold by remember { mutableStateOf(0.6f) }
+    var radius by remember { mutableFloatStateOf(8f) }
+    var amount by remember { mutableFloatStateOf(1f) }
+    var distance by remember { mutableFloatStateOf(24f) }
+    var angle by remember { mutableFloatStateOf(0f) }
+    var cell by remember { mutableFloatStateOf(12f) }
+    var threshold by remember { mutableFloatStateOf(0.6f) }
     var mono by remember { mutableStateOf(true) }
-    var scale by remember { mutableStateOf(1f) }
-    var strength by remember { mutableStateOf(1f) }
-    var count by remember { mutableStateOf(60f) }
-    var thickness by remember { mutableStateOf(2f) }
-    var inner by remember { mutableStateOf(0.15f) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var strength by remember { mutableFloatStateOf(1f) }
+    var count by remember { mutableFloatStateOf(60f) }
+    var thickness by remember { mutableFloatStateOf(2f) }
+    var inner by remember { mutableFloatStateOf(0.15f) }
     var strokeInner by remember { mutableStateOf(false) }
     var strokeOuter by remember { mutableStateOf(true) }
-    var rows by remember { mutableStateOf(2f) }
-    var cols by remember { mutableStateOf(2f) }
-    var margin by remember { mutableStateOf(40f) }
-    var gutter by remember { mutableStateOf(24f) }
+    var rows by remember { mutableFloatStateOf(2f) }
+    var cols by remember { mutableFloatStateOf(2f) }
+    var margin by remember { mutableFloatStateOf(40f) }
+    var gutter by remember { mutableFloatStateOf(24f) }
     var toneShape by remember { mutableStateOf("dot") }
-    var highlightBoost by remember { mutableStateOf(0.4f) }
-    var bladeAngle by remember { mutableStateOf(0f) }
+    var highlightBoost by remember { mutableFloatStateOf(0.4f) }
+    var bladeAngle by remember { mutableFloatStateOf(0f) }
     var grainVariant by remember { mutableStateOf("mono") }
-    var grainSize by remember { mutableStateOf(2f) }
-    var bokehSize by remember { mutableStateOf(12f) }
-    var flareSize by remember { mutableStateOf(40f) }
-    var rayLength by remember { mutableStateOf(64f) }
-    var crossLength by remember { mutableStateOf(24f) }
-    var centerX by remember { mutableStateOf(0.5f) }
-    var centerY by remember { mutableStateOf(0.5f) }
-    var crossRays by remember { mutableStateOf(4f) }
-    var sphereRadius by remember { mutableStateOf(120f) }
-    var amplitude by remember { mutableStateOf(12f) }
-    var wavelength by remember { mutableStateOf(64f) }
-    var frequency by remember { mutableStateOf(3f) }
-    var twirlAngle by remember { mutableStateOf(180f) }
-    var twirlRadius by remember { mutableStateOf(150f) }
+    var grainSize by remember { mutableFloatStateOf(2f) }
+    var bokehSize by remember { mutableFloatStateOf(12f) }
+    var flareSize by remember { mutableFloatStateOf(40f) }
+    var rayLength by remember { mutableFloatStateOf(64f) }
+    var crossLength by remember { mutableFloatStateOf(24f) }
+    var centerX by remember { mutableFloatStateOf(0.5f) }
+    var centerY by remember { mutableFloatStateOf(0.5f) }
+    var crossRays by remember { mutableFloatStateOf(4f) }
+    var sphereRadius by remember { mutableFloatStateOf(120f) }
+    var amplitude by remember { mutableFloatStateOf(12f) }
+    var wavelength by remember { mutableFloatStateOf(64f) }
+    var frequency by remember { mutableFloatStateOf(3f) }
+    var twirlAngle by remember { mutableFloatStateOf(180f) }
+    var twirlRadius by remember { mutableFloatStateOf(150f) }
     var polarMode by remember { mutableStateOf("rect-to-polar") }
-    var segments by remember { mutableStateOf(6f) }
-    var crystallizeSize by remember { mutableStateOf(24f) }
-    var hexSize by remember { mutableStateOf(16f) }
-    var triangleSize by remember { mutableStateOf(16f) }
-    var pointSize by remember { mutableStateOf(8f) }
+    var segments by remember { mutableFloatStateOf(6f) }
+    var crystallizeSize by remember { mutableFloatStateOf(24f) }
+    var hexSize by remember { mutableFloatStateOf(16f) }
+    var triangleSize by remember { mutableFloatStateOf(16f) }
+    var pointSize by remember { mutableFloatStateOf(8f) }
     var pointUseInk by remember { mutableStateOf(false) }
-    var sketchThickness by remember { mutableStateOf(2f) }
-    var sketchAmount by remember { mutableStateOf(0.6f) }
-    var sketchSensitivity by remember { mutableStateOf(0.5f) }
+    var sketchThickness by remember { mutableFloatStateOf(2f) }
+    var sketchAmount by remember { mutableFloatStateOf(0.6f) }
+    var sketchSensitivity by remember { mutableFloatStateOf(0.5f) }
     var bevelVariant by remember { mutableStateOf("inner") }
-    var bevelDepth by remember { mutableStateOf(60f) }
-    var bevelSize by remember { mutableStateOf(6f) }
-    var lightAngle by remember { mutableStateOf(225f) }
+    var bevelDepth by remember { mutableFloatStateOf(60f) }
+    var bevelSize by remember { mutableFloatStateOf(6f) }
+    var lightAngle by remember { mutableFloatStateOf(225f) }
     var bevelHighlightInk by remember { mutableStateOf(false) }
     var bevelShadowInk by remember { mutableStateOf(false) }
-    var height by remember { mutableStateOf(50f) }
-    var soften by remember { mutableStateOf(2f) }
+    var height by remember { mutableFloatStateOf(50f) }
+    var soften by remember { mutableFloatStateOf(2f) }
     var satinInk by remember { mutableStateOf(false) }
-    var satinDistance by remember { mutableStateOf(24f) }
-    var satinSize by remember { mutableStateOf(8f) }
-    var wetWidth by remember { mutableStateOf(8f) }
-    var gloss by remember { mutableStateOf(0.6f) }
-    var extrudeLength by remember { mutableStateOf(24f) }
-    var extrudeShading by remember { mutableStateOf(0.5f) }
+    var satinDistance by remember { mutableFloatStateOf(24f) }
+    var satinSize by remember { mutableFloatStateOf(8f) }
+    var wetWidth by remember { mutableFloatStateOf(8f) }
+    var gloss by remember { mutableFloatStateOf(0.6f) }
+    var extrudeLength by remember { mutableFloatStateOf(24f) }
+    var extrudeShading by remember { mutableFloatStateOf(0.5f) }
     var extrudeInk by remember { mutableStateOf(false) }
-    var cloudScale by remember { mutableStateOf(64f) }
-    var cloudDetail by remember { mutableStateOf(4f) }
-    var cloudSeed by remember { mutableStateOf(1f) }
+    var cloudScale by remember { mutableFloatStateOf(64f) }
+    var cloudDetail by remember { mutableFloatStateOf(4f) }
+    var cloudSeed by remember { mutableFloatStateOf(1f) }
     var cloudLightInk by remember { mutableStateOf(false) }
     var cloudDarkInk by remember { mutableStateOf(false) }
-    var paletteColors by remember { mutableStateOf(8f) }
+    var paletteColors by remember { mutableFloatStateOf(8f) }
     var qrText by remember { mutableStateOf("Boundless Paint") }
-    var qrSize by remember { mutableStateOf(8f) }
-    var qrMargin by remember { mutableStateOf(4f) }
+    var qrSize by remember { mutableFloatStateOf(8f) }
+    var qrMargin by remember { mutableFloatStateOf(4f) }
     var qrInk by remember { mutableStateOf(false) }
-    var glassCell by remember { mutableStateOf(24f) }
-    var glassBorder by remember { mutableStateOf(2f) }
+    var glassCell by remember { mutableFloatStateOf(24f) }
+    var glassBorder by remember { mutableFloatStateOf(2f) }
     var glassInk by remember { mutableStateOf(false) }
-    var dotsSize by remember { mutableStateOf(6f) }
-    var dotsSpacing by remember { mutableStateOf(12f) }
+    var dotsSize by remember { mutableFloatStateOf(6f) }
+    var dotsSpacing by remember { mutableFloatStateOf(12f) }
     var dotsHex by remember { mutableStateOf(true) }
     var dotsInk by remember { mutableStateOf(false) }
-    var glitchAmount by remember { mutableStateOf(12f) }
-    var glitchSlice by remember { mutableStateOf(16f) }
-    var glitchSeed by remember { mutableStateOf(1f) }
+    var glitchAmount by remember { mutableFloatStateOf(12f) }
+    var glitchSlice by remember { mutableFloatStateOf(16f) }
+    var glitchSeed by remember { mutableFloatStateOf(1f) }
     var retroPalette by remember { mutableStateOf("nes") }
-    var retroPixel by remember { mutableStateOf(4f) }
-    var retroDither by remember { mutableStateOf(0.5f) }
-    var chromeSmooth by remember { mutableStateOf(4f) }
-    var impressionSize by remember { mutableStateOf(8f) }
-    var popDot by remember { mutableStateOf(0.8f) }
-    var popSaturation by remember { mutableStateOf(1.6f) }
-    var mangaBrightness by remember { mutableStateOf(0f) }
-    var mangaEdge by remember { mutableStateOf(50f) }
-    var mangaTone by remember { mutableStateOf(6f) }
-    var mangaContrast by remember { mutableStateOf(40f) }
-    var mangaEdgeDarkness by remember { mutableStateOf(0.7f) }
-    var animeBrightness by remember { mutableStateOf(0f) }
-    var animeContrast by remember { mutableStateOf(0f) }
-    var animeSaturation by remember { mutableStateOf(0f) }
-    var animePosterize by remember { mutableStateOf(6f) }
-    var pencilLine by remember { mutableStateOf(12f) }
-    var oilRadius by remember { mutableStateOf(4f) }
-    var oilLevels by remember { mutableStateOf(8f) }
-    var frameWidth by remember { mutableStateOf(40f) }
-    var frameBlur by remember { mutableStateOf(12f) }
-    var tableWidth by remember { mutableStateOf(16f) }
-    var tableCorner by remember { mutableStateOf(16f) }
+    var retroPixel by remember { mutableFloatStateOf(4f) }
+    var retroDither by remember { mutableFloatStateOf(0.5f) }
+    var chromeSmooth by remember { mutableFloatStateOf(4f) }
+    var impressionSize by remember { mutableFloatStateOf(8f) }
+    var popDot by remember { mutableFloatStateOf(0.8f) }
+    var popSaturation by remember { mutableFloatStateOf(1.6f) }
+    var mangaBrightness by remember { mutableFloatStateOf(0f) }
+    var mangaEdge by remember { mutableFloatStateOf(50f) }
+    var mangaTone by remember { mutableFloatStateOf(6f) }
+    var mangaContrast by remember { mutableFloatStateOf(40f) }
+    var mangaEdgeDarkness by remember { mutableFloatStateOf(0.7f) }
+    var animeBrightness by remember { mutableFloatStateOf(0f) }
+    var animeContrast by remember { mutableFloatStateOf(0f) }
+    var animeSaturation by remember { mutableFloatStateOf(0f) }
+    var animePosterize by remember { mutableFloatStateOf(6f) }
+    var pencilLine by remember { mutableFloatStateOf(12f) }
+    var oilRadius by remember { mutableFloatStateOf(4f) }
+    var oilLevels by remember { mutableFloatStateOf(8f) }
+    var frameWidth by remember { mutableFloatStateOf(40f) }
+    var frameBlur by remember { mutableFloatStateOf(12f) }
+    var tableWidth by remember { mutableFloatStateOf(16f) }
+    var tableCorner by remember { mutableFloatStateOf(16f) }
     var tableInk by remember { mutableStateOf(false) }
-    var rainDensity by remember { mutableStateOf(0.5f) }
-    var rainAngle by remember { mutableStateOf(12f) }
-    var rainLength by remember { mutableStateOf(28f) }
-    var rainOpacity by remember { mutableStateOf(0.6f) }
-    var rainSeed by remember { mutableStateOf(1f) }
+    var rainDensity by remember { mutableFloatStateOf(0.5f) }
+    var rainAngle by remember { mutableFloatStateOf(12f) }
+    var rainLength by remember { mutableFloatStateOf(28f) }
+    var rainOpacity by remember { mutableFloatStateOf(0.6f) }
+    var rainSeed by remember { mutableFloatStateOf(1f) }
     val inkHex = remember(ink) {
         "#%02X%02X%02X".format(
             (ink.r.coerceIn(0f, 1f) * 255).roundToInt(),

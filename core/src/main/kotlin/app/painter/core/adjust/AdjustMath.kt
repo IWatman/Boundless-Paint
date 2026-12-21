@@ -108,7 +108,7 @@ object AdjustMath {
                 c[2] = (px[i + 2] * inv).coerceIn(0f, 1f)
                 c[3] = 1f
                 applyStraight(prep, c)
-                val na = if (alphaCurve) AdjustLut.sample(prep.lut!!, 3, a) else a * c[3]
+                val na = if (alphaCurve) AdjustLut.sample(prep.lut, 3, a) else a * c[3]
                 px[i] = c[0] * na; px[i + 1] = c[1] * na; px[i + 2] = c[2] * na; px[i + 3] = na
             }
             i += 4
