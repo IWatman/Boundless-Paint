@@ -294,7 +294,7 @@ class BlendParityTest {
             // Align one document pixel's centre with the pbuffer pixel's centre.
             renderer.setView(ViewTransform().apply { placeDocPoint(128.5f, 128.5f, 0.5f, 0.5f, 1f, 0f) })
             fun compare(params: app.painter.core.filter.StampParams?) {
-                renderer.setStampPreview(if (params == null) null else layer.id, params)
+                renderer.setFilterPreview(if (params == null) null else layer.id, params)
                 renderer.onDrawFrame(null)
                 val bytes = java.nio.ByteBuffer.allocateDirect(4)
                 GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
@@ -315,6 +315,57 @@ class BlendParityTest {
             for (threshold in listOf(0.2f, 0.7f)) for (strength in listOf(0f, 0.45f, 1f)) {
                 compare(app.painter.core.filter.StampParams(threshold = threshold, strength = strength))
             }
+            compare(null)
+        }
+    }
+
+    @Test
+    fun sheerPreviewMatchesCpuAcrossBothTileAxesAndCancelRestoresSource() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(512, 512)
+            val layer = doc.activeRaster!!
+            for (y in 0 until 512) for (x in 0 until 512) {
+                val a = 0.3f + ((x + y) % 7) * 0.08f
+                layer.pixels.setPixel(x, y, (0.1f + x % 9 * 0.08f) * a,
+                    (0.1f + y % 11 * 0.06f) * a, 0.35f * a, a)
+            }
+            val original = layer.pixels.copy()
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(512, 512)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            fun compare(params: app.painter.core.filter.SheerParams?) {
+                renderer.setFilterPreview(if (params == null) null else layer.id, params)
+                val cpu = original.copy()
+                if (params != null) app.painter.core.filter.Filters.apply(layer.id, cpu, params, threads = 1)
+                for ((x, y) in listOf(20 to 30, 255 to 128, 256 to 128,
+                    128 to 255, 128 to 256, 255 to 255, 256 to 256, 311 to 370)) {
+                    renderer.setView(ViewTransform().apply {
+                        placeDocPoint(x + 0.5f, y + 0.5f, 0.5f, 0.5f, 1f, 0f)
+                    })
+                    renderer.onDrawFrame(null)
+                    val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                    GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                    gl.checkGl("sheer preview $params ($x,$y)")
+                    val expected = FloatArray(4).also { cpu.getPixel(x, y, it) }
+                    for (ch in 0..2) org.junit.Assert.assertEquals("sheer $params ($x,$y) channel $ch",
+                        expected[ch] + 1f - expected[3],
+                        (bytes.get(ch).toInt() and 255) / 255f, 0.01f)
+                    org.junit.Assert.assertEquals(255, bytes.get(3).toInt() and 255)
+                }
+                org.junit.Assert.assertEquals(original.keys(), layer.pixels.keys())
+                for (key in original.keys()) org.junit.Assert.assertTrue("Preview changed source tile $key",
+                    original.get(key)!!.contentEquals(layer.pixels.get(key)!!))
+            }
+            compare(null)
+            for (strength in listOf(0f, 0.5f, 1f)) compare(app.painter.core.filter.SheerParams(strength))
             compare(null)
         }
     }

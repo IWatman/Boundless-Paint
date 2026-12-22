@@ -25,3 +25,7 @@ Autosave now advances one deadline during bursts, waits for a preceding writer b
 ## 6. upload only occupied and previously occupied preview rows
 
 Ordinary brush preview textures are initialized in full. Subsequent transfers cover the union of the previous and current nonzero rows after frame coalescing. A repeated four-row stripe uploaded 8 KiB instead of 512 KiB, verified by the GL test including movement and clearing. This saves transfer bytes, while the initial CPU snapshot still covers a full tile. Verified 967 JVM tests, debug builds and 26 GL and editor scenarios.
+
+## 7. skip empty brush fragments and preview Sheer in the GPU compositor
+
+Ordinary previews skip the brush work outside occupied rows. Watercolor skips grain fetches for empty pigment and rejects trail fragments before square roots. Sheer uses canvas coordinates in the same live preview pass as Stamp. Final filters and wet simulation stay on the CPU. Verified JVM suites, APKs and 27 Android scenarios, including CPU/GPU comparisons across both tile axes, cancellation and three strengths. No GPU speedup is inferred from parity checks.

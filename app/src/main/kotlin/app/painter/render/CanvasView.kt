@@ -53,8 +53,8 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     private val pool = StagingPool()
     private val sync = DocumentSync(pool)
 
-    internal fun previewStamp(layerId: String?, params: app.painter.core.filter.StampParams?) {
-        renderer.post { it.setStampPreview(layerId, params) }
+    internal fun previewFilter(layerId: String?, params: app.painter.core.filter.FilterParams?) {
+        renderer.post { it.setFilterPreview(layerId, params) }
         requestRender()
     }
 

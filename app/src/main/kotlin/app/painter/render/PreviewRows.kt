@@ -27,6 +27,8 @@ internal class PreviewRows {
         return first / STRIDE..last / STRIDE
     }
 
+    fun occupiedRows(index: Int): IntRange? = last[index]
+
     fun clear() = last.clear()
 
     companion object {

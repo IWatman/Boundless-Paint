@@ -167,6 +167,8 @@ uniform int u_mode;
 uniform float u_opacity;
 uniform int u_preview;
 uniform float u_previewOpacity;
+uniform ivec2 u_brushRows; // half-open, zero end means unrestricted
+uniform vec3 u_sheer; // document tile origin and strength
 uniform vec2 u_stamp; // threshold, strength
 uniform int u_strokeMode;
 uniform float u_strokeStrength;
@@ -193,6 +195,7 @@ vec4 strokePixel(highp sampler2D image, ivec2 p) {
     // Pigment occupies the left 130 columns including the one-cell border.
     // Hardware interpolation stays inside that border. Grain is packed separately.
     vec4 pigment = textureLod(image, (uv + 0.5) / vec2(textureSize(image, 0)), 0.0);
+    if (pigment.a <= 0.0) return vec4(0.0);
     float grain = mix(mix(grainAt(image,a), grainAt(image,b), f.x),
                       mix(grainAt(image,c), grainAt(image,d), f.x), f.y);
     pigment *= 1.0 + 0.06 * (2.0 * grain - 1.0);
@@ -222,7 +225,7 @@ void main() {
     if (u_dryOpacity > 0.0) {
         l = paintStroke(l, strokePixel(u_dryBuf, p) * u_dryOpacity, u_dryMode, u_dryStrength);
     }
-    if (u_preview != 0) {
+    if (u_preview != 0 && (u_brushRows.y == 0 || (p.y >= u_brushRows.x && p.y < u_brushRows.y))) {
         vec4 b = (u_preview == 3 ? strokePixel(u_buf, p) : texelFetch(u_buf, p, 0)) * u_previewOpacity;
         if (u_tipRadius > 0.0) {
             vec2 segment = u_tip.zw - u_tip.xy;
@@ -240,7 +243,11 @@ void main() {
             vec2 segment = u_trail[i].zw - u_trail[i].xy;
             vec2 delta = gl_FragCoord.xy - u_trail[i].xy;
             float t = clamp(dot(delta, segment) / max(dot(segment, segment), 0.0001), 0.0, 1.0);
-            float edge = length(delta - segment * t) / u_trailShape[i].x;
+            vec2 offset = delta - segment * t;
+            float radius = u_trailShape[i].x;
+            float distance2 = dot(offset, offset);
+            if (distance2 >= radius * radius) continue;
+            float edge = sqrt(distance2) / radius;
             float w = u_trailShape[i].y * (1.0 - smoothstep(0.55, 1.0, edge));
             float alpha = u_trailColor[i].a * u_previewOpacity;
             // Blend one estimate into the actual pigment, even when the latter is darker.
@@ -252,6 +259,13 @@ void main() {
         b = mix(b, estimate, coverage);
         if (u_preview == 2) l *= 1.0 - b.a;
         else l = paintStroke(l, b, u_strokeMode, u_strokeStrength);
+    }
+    if (u_sheer.z > 0.0 && l.a > 0.0) {
+        vec2 g = u_sheer.xy + vec2(p);
+        float band = 0.5 + 0.5 * cos(g.x * 0.045 - g.y * 0.031 + (g.x + g.y) * 0.002);
+        float lum = dot(l.rgb, vec3(0.30, 0.59, 0.11)) / l.a;
+        float k = 0.10 + 0.34 * band * (0.35 + 0.65 * lum);
+        l.rgb += (vec3(l.a) - l.rgb) * (k * u_sheer.z);
     }
     if (u_stamp.y > 0.0 && l.a > 0.0) {
         float lum = dot(l.rgb, vec3(0.30, 0.59, 0.11)) / l.a;

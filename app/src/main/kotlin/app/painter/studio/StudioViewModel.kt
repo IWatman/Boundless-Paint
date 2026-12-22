@@ -73,7 +73,6 @@ import app.painter.core.fill.RegionParams
 import app.painter.core.fill.Spread
 import app.painter.core.filter.LiveFilterRefresh
 import app.painter.core.filter.FilterParams
-import app.painter.core.filter.StampParams
 import app.painter.core.filter.Filters
 import app.painter.core.guide.SnapContext
 import app.painter.core.history.AddLayer
@@ -4907,16 +4906,16 @@ class StudioViewModel(
         canvas?.invalidate(null, null)
     }
 
-    override fun previewStamp(params: StampParams?) {
+    override fun previewFilter(params: FilterParams?) {
         val layer = doc.activeRaster
         if (params == null || layer == null || layer is FilterLayer || layer is VectorLayer ||
             !layer.visible || layer.effectivelyLocked || doc.selection.coverageOrNull() != null ||
             filterBusy || stroke != null || videoPreviewActive || _state.value.video?.playing == true
         ) {
-            canvas?.previewStamp(null, null)
+            canvas?.previewFilter(null, null)
             return
         }
-        canvas?.previewStamp(layer.id, params)
+        canvas?.previewFilter(layer.id, params)
     }
 
     /**
@@ -4925,7 +4924,7 @@ class StudioViewModel(
      * whole filter is a single undo step.
      */
     override fun applyFilter(params: FilterParams) {
-        canvas?.previewStamp(null, null)
+        canvas?.previewFilter(null, null)
         publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return

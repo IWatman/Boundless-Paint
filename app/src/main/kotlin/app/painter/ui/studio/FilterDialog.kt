@@ -185,7 +185,7 @@ private enum class FilterKindUi(val label: Int) {
 fun FilterDialog(
     ink: Rgba,
     onDismiss: () -> Unit,
-    onStampPreview: ((StampParams?) -> Unit)? = null,
+    onFilterPreview: ((FilterParams?) -> Unit)? = null,
     onApply: (FilterParams) -> Unit,
 ) {
     var kind by remember { mutableStateOf(FilterKindUi.BLUR) }
@@ -326,12 +326,12 @@ fun FilterDialog(
         pencilLine, oilRadius, oilLevels, frameWidth, frameBlur,
         tableWidth, tableCorner, tableInk, rainDensity, rainAngle, rainLength, rainOpacity, rainSeed,
     )
-    if (onStampPreview != null && params is StampParams) {
-        androidx.compose.runtime.DisposableEffect(onStampPreview) {
-            onDispose { onStampPreview(null) }
+    if (onFilterPreview != null && (params is StampParams || params is SheerParams)) {
+        androidx.compose.runtime.DisposableEffect(onFilterPreview) {
+            onDispose { onFilterPreview(null) }
         }
-        androidx.compose.runtime.LaunchedEffect(onStampPreview, params) {
-            onStampPreview(params)
+        androidx.compose.runtime.LaunchedEffect(onFilterPreview, params) {
+            onFilterPreview(params)
         }
     }
     val percent = { v: Float -> "${(v * 100).roundToInt()}%" }
