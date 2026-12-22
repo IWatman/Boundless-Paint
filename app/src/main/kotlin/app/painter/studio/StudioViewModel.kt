@@ -29,7 +29,6 @@ import app.painter.core.blend.BlendMode
 import app.painter.core.canvas.CanvasOp
 import app.painter.core.canvas.canvasCommand
 import app.painter.core.canvas.clampCrop
-import app.painter.core.adjust.AdjustKind
 import app.painter.core.adjust.AdjustParams
 import app.painter.core.blend.Compositor
 import app.painter.core.color.Rgba
@@ -74,35 +73,17 @@ import app.painter.core.fill.RegionParams
 import app.painter.core.fill.Spread
 import app.painter.core.filter.FilterParams
 import app.painter.core.filter.Filters
-import app.painter.core.guide.DocRect
-import app.painter.core.guide.EllipseConfig
-import app.painter.core.guide.GuideJson
-import app.painter.core.guide.GuideState
-import app.painter.core.guide.LazyConfig
-import app.painter.core.guide.LinesConfig
 import app.painter.core.guide.SnapContext
-import app.painter.core.history.AddAdjustmentLayer
 import app.painter.core.history.AddLayer
-import app.painter.core.history.AddMask
-import app.painter.core.history.ApplyMask
-import app.painter.core.history.ClearLayer
 import app.painter.core.history.CompoundCommand
 import app.painter.core.history.Command
-import app.painter.core.history.DeleteMask
 import app.painter.core.history.DeleteNode
 import app.painter.core.history.DuplicateNode
 import app.painter.core.history.GroupNodes
 import app.painter.core.history.History
-import app.painter.core.history.InvertMask
 import app.painter.core.history.MaskInit
 import app.painter.core.history.MaskPatchCommand
-import app.painter.core.history.MergeDown
-import app.painter.core.history.MoveNode
-import app.painter.core.history.SetAdjustParams
-import app.painter.core.history.SetMaskProps
-import app.painter.core.history.SetNodeProps
 import app.painter.core.history.TilePatchCommand
-import app.painter.core.history.Ungroup
 import app.painter.core.history.VectorStrokeCommand
 import app.painter.core.history.snapshotTiles
 import app.painter.core.io.BrushIO
@@ -120,8 +101,6 @@ import app.painter.core.material.MaterialPrefsCodec
 import app.painter.core.material.MaterialSpec
 import app.painter.core.material.MaterialStamp
 import app.painter.core.material.MaterialStroke
-import app.painter.core.perspective.PerspectiveConfig
-import app.painter.core.perspective.PerspectiveOverlay
 import app.painter.core.perspective.PerspectiveType
 import app.painter.core.pick.Eyedropper
 import app.painter.core.pick.PickSource
@@ -196,7 +175,6 @@ import app.painter.video.VideoEncoders
 import app.painter.ui.drive.DriveUiState
 import app.painter.ui.drive.toUi
 import app.painter.ui.home.ProjectCardUi
-import app.painter.ui.studio.AdjustEditorUi
 import app.painter.ui.studio.AnimationFrameUi
 import app.painter.ui.studio.AnimationUi
 import app.painter.ui.studio.AudioClipUi
@@ -205,27 +183,21 @@ import app.painter.ui.studio.BrushItemUi
 import app.painter.ui.studio.BrushModeUi
 import app.painter.ui.studio.CalibrationUi
 import app.painter.ui.studio.CanvasTransformUi
-import app.painter.ui.studio.EllipseUi
 import app.painter.ui.studio.GradientStopUi
 import app.painter.ui.studio.GradientUi
 import app.painter.ui.studio.HudUi
 import app.painter.ui.studio.PatternPathUi
 import app.painter.ui.studio.PointUi
 import app.painter.ui.studio.RectUi
-import app.painter.ui.studio.RulerUi
 import app.painter.ui.studio.ToolUi
 import app.painter.ui.studio.isLassoContent
 import app.painter.ui.studio.isSelectionTool
 import app.painter.ui.studio.adjustTitleRes
 import app.painter.ui.studio.LayerUi
-import app.painter.ui.studio.LazyUi
 import app.painter.ui.studio.OnionFrameUi
-import app.painter.ui.studio.OverlayLineUi
-import app.painter.ui.studio.PerspectiveUi
 import app.painter.ui.studio.StudioActions
 import app.painter.ui.studio.StudioUiState
 import app.painter.ui.studio.ShapeUi
-import app.painter.ui.studio.SymmetryUi
 import app.painter.ui.studio.TransformUi
 import app.painter.ui.studio.VideoAudioUi
 import app.painter.ui.studio.VideoClipUi
@@ -247,7 +219,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -379,7 +350,7 @@ class StudioViewModel(
     }
 
     /** Guides, symmetry and grid settings of [doc]; symmetry is view state, so it is never undone. */
-    private var guides: GuideState = GuideState()
+    private val guides get() = guideController.guides
     /**
      * Undo history: 100 steps, but never more than a quarter of the process heap. The old 512 MB default could
      * exceed a 450 MB Android heap before a watercolor stroke even allocated its buffers.
@@ -576,6 +547,25 @@ class StudioViewModel(
     /** Set by [openHome]; the activity navigates back to Home and resets it. */
     val homeRequest = MutableStateFlow(false)
 
+    private val guideController = GuideController({ doc }, _state, ::markDirty)
+    private val layers = LayerController(
+        document = { doc }, history = history, scope = viewModelScope, exec = ::exec,
+        limit = { _state.value.layerLimit }, refreshLayers = ::refreshLayers, markDirty = ::markDirty,
+        invalidate = { canvas?.invalidate(null, null) },
+        finishShape = { finishShape(commit = true) },
+        finishTools = { finishShape(commit = true); finishTransform(apply = true); finishGradient(apply = true) },
+        defaultLayerName = ::defaultLayerName, defaultVectorLayerName = ::defaultVectorLayerName,
+        groupName = { uiString(R.string.group_default_name, it) },
+        unsupported = { saveError.value = uiString(R.string.vector_operation_unsupported) },
+        isAnimationFrame = ::isAnimationFrame, deleteFrame = ::deleteFrame, addFrame = ::addFrame,
+        selectAnimationFrame = ::selectAnimationFrame,
+    )
+    private val adjustments = AdjustmentController(
+        document = { doc }, history = history, _state = _state, exec = ::exec,
+        refreshLayers = ::refreshLayers, commitPendingOpacity = ::commitPendingOpacity,
+        invalidate = { canvas?.invalidate(null, null) }, adjustTitle = { uiString(adjustTitleRes(it)) },
+    )
+
     init {
         history.onChanged = {
             lastFill = null
@@ -679,13 +669,7 @@ class StudioViewModel(
         docOnDisk = onDisk
         thumbStale = false
         if (onDisk) saveTracker.commitAll(d)
-        guides = GuideJson.fromElement(d.guides)
-        // A manifest without a centre (a new document) gets the symmetry centre of the canvas.
-        if (guides.symmetry.center.x == 0f && guides.symmetry.center.y == 0f) {
-            guides = guides.copy(
-                symmetry = guides.symmetry.copy(center = SymmetryConfig.centred(d.width, d.height).center),
-            )
-        }
+        guideController.load(d)
         history.clear()
         autosaveJob?.cancel()
         autosaveJob = null
@@ -709,14 +693,14 @@ class StudioViewModel(
                 cloneOffset = null,
                 video = null,
                 videoPanelOpen = false,
-                symmetry = symmetryUi(),
-                ruler = rulerUi(),
-                ellipse = ellipseUi(),
-                lazy = lazyUi(),
-                perspective = perspectiveUi(),
+                symmetry = guideController.symmetryUi(),
+                ruler = guideController.rulerUi(),
+                ellipse = guideController.ellipseUi(),
+                lazy = guideController.lazyUi(),
+                perspective = guideController.perspectiveUi(),
             )
         }
-        adjustSession = null
+        adjustments.reset()
         refreshFilterLayers()
         refreshLayers()
     }
@@ -3039,251 +3023,39 @@ class StudioViewModel(
 
     // ---- adjustment layers ----
 
-    /** Adjustment node being edited and the parameters it had when the editor opened. */
-    private var adjustSession: Pair<String, AdjustParams>? = null
+    override fun addAdjustmentLayer(kind: String) = adjustments.addAdjustmentLayer(kind)
+    override fun editAdjustment(id: String) = adjustments.editAdjustment(id)
+    override fun updateAdjustment(id: String, params: AdjustParams, commit: Boolean) = adjustments.updateAdjustment(id, params, commit)
+    override fun closeAdjustmentEditor() = adjustments.closeAdjustmentEditor()
 
-    override fun addAdjustmentLayer(kind: String) {
-        val params = AdjustKind.defaults(kind) ?: return
-        val active = doc.activeNode
-        val parent = active?.parent ?: doc.root
-        val index = if (active != null) parent.indexOf(active) + 1 else parent.children.size
-        val created = AddAdjustmentLayer(params, parent.id, index, layerName = adjustTitle(kind))
-        exec(created)
-        editAdjustment(created.nodeId)
-    }
+    override fun addLayer() = layers.addLayer()
+    override fun addVectorLayer() = layers.addVectorLayer()
+    override fun deleteLayer(id: String) = layers.deleteLayer(id)
+    override fun duplicateLayer(id: String) = layers.duplicateLayer(id)
+    override fun clearLayer(id: String) = layers.clearLayer(id)
+    override fun mergeDown(id: String) = layers.mergeDown(id)
+    override fun selectLayer(id: String) = layers.selectLayer(id)
+    override fun moveLayer(id: String, toDisplayIndex: Int) = layers.moveLayer(id, toDisplayIndex)
+    override fun setLayerVisible(id: String, visible: Boolean) = layers.setLayerVisible(id, visible)
+    override fun setLayerBlend(id: String, mode: BlendMode) = layers.setLayerBlend(id, mode)
+    override fun setLayerClipped(id: String, clipped: Boolean) = layers.setLayerClipped(id, clipped)
+    override fun setLayerAlphaLock(id: String, locked: Boolean) = layers.setLayerAlphaLock(id, locked)
+    override fun renameLayer(id: String, name: String) = layers.renameLayer(id, name)
+    override fun setLayerColorTag(id: String, tag: ColorTag) = layers.setLayerColorTag(id, tag)
+    override fun setLayerLocked(id: String, locked: Boolean) = layers.setLayerLocked(id, locked)
+    override fun setLayerReference(id: String, reference: Boolean) = layers.setLayerReference(id, reference)
+    override fun toggleGroupExpanded(id: String) = layers.toggleGroupExpanded(id)
+    override fun groupLayer(id: String) = layers.groupLayer(id)
+    override fun ungroupLayer(id: String) = layers.ungroupLayer(id)
+    override fun addMask(id: String, init: MaskInit) = layers.addMask(id, init)
+    override fun deleteMask(id: String) = layers.deleteMask(id)
+    override fun applyMask(id: String) = layers.applyMask(id)
+    override fun setMaskEnabled(id: String, enabled: Boolean) = layers.setMaskEnabled(id, enabled)
+    override fun invertMask(id: String) = layers.invertMask(id)
+    override fun selectEditTarget(id: String, target: EditTarget) = layers.selectEditTarget(id, target)
+    override fun setLayerOpacity(id: String, opacity: Float) = layers.setLayerOpacity(id, opacity)
 
-    override fun editAdjustment(id: String) {
-        val node = doc.findNode(id) as? AdjustmentLayer ?: return
-        commitPendingOpacity()
-        adjustSession?.let { if (it.first != id) commitAdjust(it.first) }
-        doc.activeId = node.id
-        doc.activeTarget = EditTarget.LAYER
-        adjustSession = id to node.params
-        _state.update { it.copy(adjustmentEditor = AdjustEditorUi(id, node.params.kind, node.params)) }
-        refreshLayers()
-    }
-
-    override fun updateAdjustment(id: String, params: AdjustParams, commit: Boolean) {
-        val node = doc.findNode(id) as? AdjustmentLayer ?: return
-        if (commit) {
-            // Record what the node holds (live edits already reached it); take the given value only when the
-            // caller changed nothing live since the session started (e.g. Reset from a fresh editor).
-            val start = adjustSession?.takeIf { it.first == id }?.second
-            if (start != null && node.params == start) node.params = params
-            commitAdjust(id)
-            return
-        }
-        // Live preview: the node is the single source of truth, the canvas re-reads it on invalidate.
-        node.params = params
-        canvas?.invalidate(null, null)
-        _state.update { s ->
-            val ed = s.adjustmentEditor
-            if (ed == null || ed.nodeId != id) s
-            else s.copy(adjustmentEditor = ed.copy(kind = params.kind, params = params))
-        }
-    }
-
-    override fun closeAdjustmentEditor() {
-        adjustSession?.let { commitAdjust(it.first) }
-        adjustSession = null
-        _state.update { it.copy(adjustmentEditor = null) }
-    }
-
-    /**
-     * Records the parameters currently on the node as one [SetAdjustParams] step from the value the node had
-     * when the editor was opened (or since the last commit of this session).
-     */
-    private fun commitAdjust(id: String) {
-        val session = adjustSession ?: return
-        if (session.first != id) return
-        val node = doc.findNode(id) as? AdjustmentLayer ?: return
-        val before = session.second
-        val after = node.params
-        adjustSession = id to after
-        if (after == before) return
-        commitPendingOpacity()
-        node.params = before
-        history.execute(doc, SetAdjustParams(id, before, after))
-        canvas?.invalidate(null, null)
-    }
-
-    private fun adjustTitle(kind: String): String =
-        getApplication<Application>().getString(adjustTitleRes(kind))
-
-    override fun addLayer() {
-        if (doc.layerCount() >= _state.value.layerLimit) return
-        val active = doc.activeNode
-        val parent = active?.parent ?: doc.root
-        val index = if (active != null) parent.indexOf(active) + 1 else parent.children.size
-        val layer = doc.newRasterLayer(defaultLayerName(doc.layerCount() + 1))
-        exec(AddLayer(layer, parent.id, index))
-    }
-
-    override fun addVectorLayer() {
-        if (doc.layerCount() >= _state.value.layerLimit) return
-        finishShape(commit = true)
-        val active = doc.activeNode
-        val parent = active?.parent ?: doc.root
-        val index = if (active != null) parent.indexOf(active) + 1 else parent.children.size
-        val layer = doc.newVectorLayer(defaultVectorLayerName(doc.layerCount() + 1))
-        exec(AddLayer(layer, parent.id, index))
-    }
-
-    override fun deleteLayer(id: String) {
-        if (isAnimationFrame(id)) {
-            deleteFrame(id)
-            return
-        }
-        if (doc.layerCount() <= 1) return
-        exec(DeleteNode(id))
-    }
-
-    override fun duplicateLayer(id: String) {
-        if (isAnimationFrame(id)) {
-            addFrame(id)
-            return
-        }
-        if (doc.layerCount() >= _state.value.layerLimit) return
-        exec(DuplicateNode(id))
-    }
-
-    override fun clearLayer(id: String) {
-        if (doc.findNode(id) !is RasterLayer) return
-        exec(ClearLayer(id))
-    }
-
-    override fun mergeDown(id: String) {
-        val node = doc.findNode(id) as? RasterLayer ?: return
-        val parent = node.parent ?: return
-        val below = parent.children.getOrNull(parent.indexOf(node) - 1)
-        if (below !is RasterLayer) return
-        try {
-            exec(MergeDown(id, Compositor))
-        } catch (_: VectorOperationException) {
-            saveError.value = uiString(R.string.vector_operation_unsupported)
-        }
-    }
-
-    override fun selectLayer(id: String) {
-        if (isAnimationFrame(id)) {
-            selectAnimationFrame(id)
-            return
-        }
-        finishShape(commit = true)
-        finishTransform(apply = true)
-        finishGradient(apply = true)
-        commitPendingOpacity()
-        doc.activeId = id
-        refreshLayers()
-    }
-
-    override fun moveLayer(id: String, toDisplayIndex: Int) {
-        val node = doc.findNode(id) ?: return
-        val parent = node.parent ?: return
-        val count = parent.children.size
-        val target = (count - 1 - toDisplayIndex).coerceIn(0, count - 1)
-        if (target == parent.indexOf(node)) return
-        exec(MoveNode(id, parent.id, target))
-    }
-
-    override fun setLayerVisible(id: String, visible: Boolean) {
-        // Frames are a one-visible-at-a-time group: showing one selects it, hiding the active one is ignored.
-        if (isAnimationFrame(id)) {
-            if (visible) selectAnimationFrame(id)
-            return
-        }
-        props(id, visible = visible)
-    }
-    override fun setLayerBlend(id: String, mode: BlendMode) = props(id, blendMode = mode)
-    override fun setLayerClipped(id: String, clipped: Boolean) = props(id, clipped = clipped)
-    override fun setLayerAlphaLock(id: String, locked: Boolean) = props(id, alphaLock = locked)
-    override fun renameLayer(id: String, name: String) = props(id, newName = name)
-
-    override fun setLayerColorTag(id: String, tag: ColorTag) = exec(SetNodeProps(id, colorTag = tag))
-    override fun setLayerLocked(id: String, locked: Boolean) = exec(SetNodeProps(id, locked = locked))
-    override fun setLayerReference(id: String, reference: Boolean) =
-        // Adjustment layers cannot be the document reference (core rejects it).
-        if (reference && doc.findNode(id) is AdjustmentLayer) Unit
-        else exec(SetNodeProps(id, reference = reference))
-
-    override fun toggleGroupExpanded(id: String) {
-        val g = doc.findNode(id) as? GroupNode ?: return
-        g.expanded = !g.expanded
-        markDirty()
-        refreshLayers()
-    }
-
-    override fun groupLayer(id: String) {
-        val n = doc.findNode(id) ?: return
-        if (n is FilterLayer) return
-        exec(GroupNodes(listOf(n.id), getApplication<Application>().getString(R.string.group_default_name, groupCount() + 1)))
-    }
-
-    private fun groupCount(): Int { var n = 0; doc.root.walk { if (it is GroupNode) n++ }; return n }
-
-    override fun ungroupLayer(id: String) {
-        if (doc.findNode(id) is GroupNode) exec(Ungroup(id))
-    }
-
-    override fun addMask(id: String, init: MaskInit) {
-        if (doc.findNode(id)?.mask != null) return
-        exec(AddMask(id, init, Compositor))
-        selectEditTarget(id, EditTarget.MASK)
-    }
-
-    override fun deleteMask(id: String) {
-        if (doc.findNode(id)?.mask == null) return
-        exec(DeleteMask(id))
-        if (doc.activeId == id) doc.activeTarget = EditTarget.LAYER
-        refreshLayers()
-    }
-
-    override fun applyMask(id: String) {
-        if (doc.findNode(id)?.mask == null) return
-        exec(ApplyMask(id))
-        if (doc.activeId == id) doc.activeTarget = EditTarget.LAYER
-        refreshLayers()
-    }
-
-    override fun setMaskEnabled(id: String, enabled: Boolean) = exec(SetMaskProps(id, enabled = enabled))
-    override fun invertMask(id: String) = exec(InvertMask(id))
-
-    override fun selectEditTarget(id: String, target: EditTarget) {
-        val n = doc.findNode(id) ?: return
-        doc.activeId = n.id
-        doc.activeTarget = if (target == EditTarget.MASK && n.mask != null) EditTarget.MASK else EditTarget.LAYER
-        refreshLayers()
-    }
-
-    /** Live drag: applied immediately, recorded as one undo step after the drag settles. */
-    override fun setLayerOpacity(id: String, opacity: Float) {
-        val node = doc.findNode(id) ?: return
-        if (pendingOpacityId != id) {
-            commitPendingOpacity()
-            pendingOpacityId = id
-            pendingOpacityStart = node.opacity
-        }
-        node.opacity = opacity.coerceIn(0f, 1f)
-        canvas?.invalidate(null, null)
-        refreshLayers()
-        opacityJob?.cancel()
-        opacityJob = viewModelScope.launch { delay(600); commitPendingOpacity() }
-    }
-
-    private var pendingOpacityId: String? = null
-    private var pendingOpacityStart = 1f
-    private var opacityJob: Job? = null
-
-    private fun commitPendingOpacity() {
-        val id = pendingOpacityId ?: return
-        pendingOpacityId = null
-        opacityJob?.cancel()
-        val node = doc.findNode(id) ?: return
-        val final = node.opacity
-        if (final == pendingOpacityStart) return
-        node.opacity = pendingOpacityStart
-        history.execute(doc, SetNodeProps(id, opacity = final))
-    }
+    private fun commitPendingOpacity() = layers.commitPendingOpacity()
 
     // ---- animation ----
 
@@ -5117,204 +4889,31 @@ class StudioViewModel(
 
     // ---- guides ----
 
-    /** Symmetry published to the overlay, null while it is off. */
-    private fun symmetryUi(): SymmetryUi? = guides.symmetry.toUi()
-
-    /** View state of a symmetry config; null when the symmetry is off. */
-    private fun SymmetryConfig.toUi(): SymmetryUi? =
-        if (!on) null else SymmetryUi(type, axes, center.x, center.y, angleDeg, effectivePlanes, crop, locked)
-
-    /** Ruler published to the overlay, null while it is off. */
-    private fun rulerUi(): RulerUi? = guides.lines.toUi()
-
-    /** View state of a ruler config; null when the ruler is off. */
-    private fun LinesConfig.toUi(): RulerUi? =
-        if (!on) null else RulerUi(a.x, a.y, b.x, b.y, perpendicular, magnet, locked)
-
-    /** Ellipse published to the overlay, null while it is off. */
-    private fun ellipseUi(): EllipseUi? = guides.ellipse.toUi()
-
-    /** View state of an ellipse config; null when the ellipse is off. */
-    private fun EllipseConfig.toUi(): EllipseUi? =
-        if (!on) null else EllipseUi(c.x, c.y, rx, rx * ratio, angleDeg, magnet, locked)
-
-    /** Lazy rope published to the bar, null while it is off. */
-    private fun lazyUi(): LazyUi? = guides.lazy.toUi()
-
-    /** View state of a lazy rope config; null when the lazy rope is off. */
-    private fun LazyConfig.toUi(): LazyUi? = if (!on) null else LazyUi(radius)
-
-    /** Perspective grid published to the overlay, null while it is off. */
-    private fun perspectiveUi(): PerspectiveUi? = guides.perspective.toUi()
-
-    /**
-     * View state of a perspective config; null when the grid is off. The overlay [PerspectiveUi.lines] are
-     * generated for the canvas at the current zoom, so long line families are thinned like on screen.
-     */
-    private fun PerspectiveConfig.toUi(): PerspectiveUi? = if (!on) null else PerspectiveUi(
-        type = type,
-        vp = vp.map { PointUi(it.x, it.y) },
-        snap = snap,
-        visible = visible,
-        locked = locked,
-        lines = PerspectiveOverlay.lines(
-            cfg = this,
-            view = DocRect(0f, 0f, doc.width.toFloat(), doc.height.toFloat()),
-            screenToDoc = 1f / _state.value.canvasTransform.zoom,
-        ).map { OverlayLineUi(it.a.x, it.a.y, it.b.x, it.b.y, it.role) },
-    )
-
-    /**
-     * Applies [newGuides] as view state: guides are not undoable, so they go straight into [guides], the
-     * manifest block of [doc] and the published state.
-     */
-    private fun applyGuides(newGuides: GuideState) {
-        guides = newGuides
-        doc.guides = GuideJson.toElement(guides) as JsonObject
-        markDirty()
-        _state.update {
-            it.copy(
-                symmetry = symmetryUi(),
-                ruler = rulerUi(),
-                ellipse = ellipseUi(),
-                lazy = lazyUi(),
-                perspective = perspectiveUi(),
-            )
-        }
-    }
-
-    override fun setSymmetry(type: SymmetryType?, axes: MirrorAxes) {
-        val current = guides.symmetry
-        applyGuides(guides.copy(symmetry = current.copy(on = type != null, type = type ?: current.type, axes = axes)))
-    }
-
-    override fun setSymmetryPlanes(n: Int) {
-        val current = guides.symmetry
-        if (current.type == SymmetryType.MIRROR) return
-        val clamped = current.copy(planes = n.coerceIn(2, SymmetryConfig.MAX_COPIES))
-        applyGuides(guides.copy(symmetry = clamped.copy(planes = clamped.effectivePlanes)))
-    }
-
-    override fun setSymmetryLocked(locked: Boolean) =
-        applyGuides(guides.copy(symmetry = guides.symmetry.copy(locked = locked)))
-
-    override fun setSymmetryCrop(crop: Boolean) = applyGuides(guides.copy(symmetry = guides.symmetry.copy(crop = crop)))
-
-    override fun moveSymmetryCenter(x: Float, y: Float) {
-        if (!guides.symmetry.on) return
-        applyGuides(guides.copy(symmetry = guides.symmetry.copy(center = Vec2(clampX(x), clampY(y)))))
-    }
-
-    override fun setSymmetryAngle(deg: Float) {
-        if (!guides.symmetry.on) return
-        applyGuides(guides.copy(symmetry = guides.symmetry.copy(angleDeg = snapAngle(deg))))
-    }
-
-    /** Normalizes [deg] to 0–360 and snaps it to a multiple of 45° when it is within 3° of one. */
-    private fun snapAngle(deg: Float): Float {
-        val norm = ((deg % 360f) + 360f) % 360f
-        val snapped = Math.round(norm / 45f) * 45f
-        return if (kotlin.math.abs(snapped - norm) <= 3f) snapped % 360f else norm
-    }
-
-    // ---- ruler and lazy rope ----
-
-    override fun setLazy(on: Boolean) = applyGuides(guides.copy(lazy = guides.lazy.copy(on = on)))
-
-    override fun setLazyRadius(radius: Float) =
-        applyGuides(guides.copy(lazy = guides.lazy.copy(radius = radius.coerceIn(0f, MAX_LAZY_RADIUS))))
-
-    override fun setRuler(on: Boolean) {
-        var lines = guides.lines
-        // A ruler that was never placed starts as a horizontal segment across the canvas (spec G2.1).
-        if (on && lines.a == LinesConfig().a && lines.b == LinesConfig().b) {
-            lines = LinesConfig.defaultFor(DocRect(0f, 0f, doc.width.toFloat(), doc.height.toFloat()))
-        }
-        applyGuides(guides.copy(lines = lines.copy(on = on)))
-    }
-
-    override fun moveRulerEnd(end: Int, x: Float, y: Float) {
-        val lines = guides.lines
-        if (!lines.on) return
-        val p = Vec2(clampX(x), clampY(y))
-        applyGuides(guides.copy(lines = if (end == 0) lines.copy(a = p) else lines.copy(b = p)))
-    }
-
-    override fun moveRuler(dx: Float, dy: Float) {
-        val lines = guides.lines
-        if (!lines.on) return
-        val moved = lines.copy(a = Vec2(lines.a.x + dx, lines.a.y + dy), b = Vec2(lines.b.x + dx, lines.b.y + dy))
-        applyGuides(guides.copy(lines = moved))
-    }
-
-    override fun setRulerPerpendicular(on: Boolean) =
-        applyGuides(guides.copy(lines = guides.lines.copy(perpendicular = on)))
-
-    override fun setRulerMagnet(on: Boolean) = applyGuides(guides.copy(lines = guides.lines.copy(magnet = on)))
-
-    override fun setRulerLocked(on: Boolean) = applyGuides(guides.copy(lines = guides.lines.copy(locked = on)))
-
-    override fun setEllipseGuide(on: Boolean) {
-        var ellipse = guides.ellipse
-        // An ellipse that was never placed starts as a circle in the middle of the canvas (spec G2.2).
-        if (on && ellipse.c == EllipseConfig().c && ellipse.rx == EllipseConfig().rx) {
-            ellipse = EllipseConfig.defaultFor(DocRect(0f, 0f, doc.width.toFloat(), doc.height.toFloat()))
-        }
-        applyGuides(guides.copy(ellipse = ellipse.copy(on = on)))
-    }
-
-    override fun moveEllipse(dx: Float, dy: Float) {
-        val ellipse = guides.ellipse
-        if (!ellipse.on) return
-        applyGuides(guides.copy(ellipse = ellipse.copy(c = Vec2(ellipse.c.x + dx, ellipse.c.y + dy))))
-    }
-
-    override fun setEllipseRadii(rx: Float, ry: Float) {
-        val ellipse = guides.ellipse
-        if (!ellipse.on) return
-        val r = maxOf(rx, 4f)
-        // Kept above MIN_RATIO so the minor axis never collapses on the major one (spec G2.2).
-        val ratio = (ry / r).coerceAtLeast(EllipseConfig.MIN_RATIO)
-        applyGuides(guides.copy(ellipse = ellipse.copy(rx = r, ratio = ratio)))
-    }
-
-    override fun setEllipseAngle(deg: Float) {
-        if (!guides.ellipse.on) return
-        applyGuides(guides.copy(ellipse = guides.ellipse.copy(angleDeg = snapAngle(deg))))
-    }
-
-    override fun setEllipseMagnet(on: Boolean) = applyGuides(guides.copy(ellipse = guides.ellipse.copy(magnet = on)))
-
-    override fun setEllipseLocked(on: Boolean) = applyGuides(guides.copy(ellipse = guides.ellipse.copy(locked = on)))
-
-    // ---- perspective ----
-
-    override fun setPerspective(type: PerspectiveType?) {
-        if (type == null) {
-            applyGuides(guides.copy(perspective = guides.perspective.copy(on = false)))
-            return
-        }
-        // A grid is always placed from the defaults of the canvas (spec G5): the previous points are dropped.
-        applyGuides(guides.copy(perspective = PerspectiveConfig.defaults(type, doc.width, doc.height)))
-    }
-
-    override fun moveVanishingPoint(index: Int, x: Float, y: Float) {
-        val cfg = guides.perspective
-        if (!cfg.on || index !in cfg.vp.indices) return
-        // Vanishing points are not clamped: they may be dragged outside the canvas.
-        val vp = cfg.vp.toMutableList()
-        vp[index] = Vec2(x, y)
-        applyGuides(guides.copy(perspective = cfg.copy(vp = vp)))
-    }
-
-    override fun setPerspectiveSnap(on: Boolean) =
-        applyGuides(guides.copy(perspective = guides.perspective.copy(snap = on)))
-
-    override fun setPerspectiveVisible(on: Boolean) =
-        applyGuides(guides.copy(perspective = guides.perspective.copy(visible = on)))
-
-    override fun setPerspectiveLocked(on: Boolean) =
-        applyGuides(guides.copy(perspective = guides.perspective.copy(locked = on)))
+    override fun setSymmetry(type: SymmetryType?, axes: MirrorAxes) = guideController.setSymmetry(type, axes)
+    override fun setSymmetryPlanes(n: Int) = guideController.setSymmetryPlanes(n)
+    override fun setSymmetryLocked(locked: Boolean) = guideController.setSymmetryLocked(locked)
+    override fun setSymmetryCrop(crop: Boolean) = guideController.setSymmetryCrop(crop)
+    override fun moveSymmetryCenter(x: Float, y: Float) = guideController.moveSymmetryCenter(x, y)
+    override fun setSymmetryAngle(deg: Float) = guideController.setSymmetryAngle(deg)
+    override fun setLazy(on: Boolean) = guideController.setLazy(on)
+    override fun setLazyRadius(radius: Float) = guideController.setLazyRadius(radius)
+    override fun setRuler(on: Boolean) = guideController.setRuler(on)
+    override fun moveRulerEnd(end: Int, x: Float, y: Float) = guideController.moveRulerEnd(end, x, y)
+    override fun moveRuler(dx: Float, dy: Float) = guideController.moveRuler(dx, dy)
+    override fun setRulerPerpendicular(on: Boolean) = guideController.setRulerPerpendicular(on)
+    override fun setRulerMagnet(on: Boolean) = guideController.setRulerMagnet(on)
+    override fun setRulerLocked(on: Boolean) = guideController.setRulerLocked(on)
+    override fun setEllipseGuide(on: Boolean) = guideController.setEllipseGuide(on)
+    override fun moveEllipse(dx: Float, dy: Float) = guideController.moveEllipse(dx, dy)
+    override fun setEllipseRadii(rx: Float, ry: Float) = guideController.setEllipseRadii(rx, ry)
+    override fun setEllipseAngle(deg: Float) = guideController.setEllipseAngle(deg)
+    override fun setEllipseMagnet(on: Boolean) = guideController.setEllipseMagnet(on)
+    override fun setEllipseLocked(on: Boolean) = guideController.setEllipseLocked(on)
+    override fun setPerspective(type: PerspectiveType?) = guideController.setPerspective(type)
+    override fun moveVanishingPoint(index: Int, x: Float, y: Float) = guideController.moveVanishingPoint(index, x, y)
+    override fun setPerspectiveSnap(on: Boolean) = guideController.setPerspectiveSnap(on)
+    override fun setPerspectiveVisible(on: Boolean) = guideController.setPerspectiveVisible(on)
+    override fun setPerspectiveLocked(on: Boolean) = guideController.setPerspectiveLocked(on)
 
     // ---- options ----
 
@@ -5368,7 +4967,7 @@ class StudioViewModel(
     private fun commitDocumentEdits() {
         publishDrying()
         commitPendingOpacity()
-        adjustSession?.let { commitAdjust(it.first) }
+        adjustments.commitPending()
         if (_state.value.animation?.playing == true) stopAnimationPlayback()
         // Saving keeps the preview frame the user is looking at as the editing frame.
         if (videoPreviewActive || _state.value.video?.playing == true) commitVideoPreviewFrame()
@@ -6045,15 +5644,6 @@ class StudioViewModel(
         canvas?.invalidate(null, null)
     }
 
-    private fun props(
-        id: String,
-        newName: String? = null,
-        visible: Boolean? = null,
-        blendMode: BlendMode? = null,
-        clipped: Boolean? = null,
-        alphaLock: Boolean? = null,
-    ) = exec(SetNodeProps(id, newName, visible, null, blendMode, clipped, alphaLock))
-
     private fun currentParams(): BrushParams =
         when (_state.value.mode) {
             BrushModeUi.ERASE -> eraseParams
@@ -6517,9 +6107,6 @@ private const val STUDIO_BRUSH_ID = "studio.round"
 /** Keys of the mode favourites in `presets/index.json`: the initial preset of PAINT and of ERASE. */
 private const val FAVORITE_PAINT = "PAINT"
 private const val FAVORITE_ERASE = "ERASE"
-
-/** Longest lazy rope radius, in screen px (spec G2.4). */
-private const val MAX_LAZY_RADIUS = 200f
 
 /** Minimum delay between two live transform previews (about 30 fps). */
 private const val PREVIEW_FRAME_MS = 33L

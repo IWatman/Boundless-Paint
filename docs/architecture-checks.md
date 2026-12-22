@@ -23,3 +23,7 @@ measured 95th percentile input work of 0.65, 0.71 and 0.41 ms for the 80, 300 an
 wash respectively. Device performance and physical pen latency require separate measurements.
 
 Three PNGs under `core/src/test/resources/goldens/editor` cover translucent paint, watercolor and blur across the x=256 tile boundary. `EditorGoldenTest` compares every ARGB pixel. Regenerate only for an intentional rendering change by setting `PAINTER_WRITE_GOLDENS` to the absolute output directory and running `./gradlew :core:test --tests '*EditorGoldenTest' --rerun`, then unset it and review the images. Verified 810 core and 122 app JVM tests with generation disabled.
+
+## 2. extract layer, adjustment and guide controllers
+
+The view model coordinates the editor. Layer and mask commands, opacity drags, adjustment sessions and guide overlays now have dedicated owners. The UI action signatures and document format are unchanged. Verified JVM suites, debug APKs and all 15 StudioRegressionTest scenarios on Android 14.
