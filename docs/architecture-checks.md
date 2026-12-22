@@ -27,3 +27,7 @@ Three PNGs under `core/src/test/resources/goldens/editor` cover translucent pain
 ## 2. extract layer, adjustment and guide controllers
 
 The view model coordinates the editor. Layer and mask commands, opacity drags, adjustment sessions and guide overlays now have dedicated owners. The UI action signatures and document format are unchanged. Verified JVM suites, debug APKs and all 15 StudioRegressionTest scenarios on Android 14.
+
+## 3. make paint ordering explicit at dependent edits
+
+Document metadata reads are now side-effect free. Project transitions suspend until publication. Synchronous commands that require immediate pixel consistency, including undo and explicit save, still establish a paint barrier and can wait for unfinished work. Verified JVM suites, debug builds and 16 Android studio tests including metadata reads during drying, adjacent strokes, immediate undo and save.

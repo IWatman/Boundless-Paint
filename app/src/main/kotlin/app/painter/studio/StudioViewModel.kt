@@ -299,17 +299,26 @@ class StudioViewModel(
     /** Pen buttons, finger rule, palm mode and pressure curve preset of the session. */
     val stylusSettings: StateFlow<StylusSettings> = _stylusSettings
 
-    // A document read on Main is an ordering barrier for tools, saves, undo and layer changes.
-    // The next independent watercolor stroke may collect samples against the same target meanwhile.
+    // Reading metadata must never wait for the renderer. Pixel consumers and mutations
+    // explicitly establish ordering with the last lifted stroke.
     private var doc: Document = Document.create(1, 1)
-        get() {
-            if ((drying != null || lifted != null) && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) publishDrying()
-            return field
-        }
+    private class Drying(val engine: StrokeEngine) {
+        val published = kotlinx.coroutines.CompletableDeferred<Unit>()
+    }
+    private var drying: Drying? = null
+    private var lifted: Drying? = null
+    private val paintPending get() = lifted != null || drying != null
 
-    private class Drying(val document: Document, val engine: StrokeEngine)
-    @Volatile private var drying: Drying? = null
-    @Volatile private var lifted: Drying? = null
+    /** For suspending callers such as project changes, leave Main free to deliver the result. */
+    private suspend fun awaitPendingPaint() {
+        while (true) (lifted ?: drying ?: return).published.await()
+    }
+
+    /** Only for commands that must synchronously observe the previous pixel revision. */
+    private fun documentForEdit(): Document {
+        publishDrying()
+        return doc
+    }
 
     // A dependent edit can force this hand-off. Normally the last packed frame is ready already.
     private fun startLiftedDrying() {
@@ -324,6 +333,7 @@ class StudioViewModel(
                 viewModelScope.launch { if (drying === job) publishDrying() }
             }
         } catch (_: OutOfMemoryError) {
+            job.published.complete(Unit)
             failStroke(job.engine)
             _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
         }
@@ -347,6 +357,7 @@ class StudioViewModel(
         } else {
             _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
         }
+        job.published.complete(Unit)
     }
 
     /** Guides, symmetry and grid settings of [doc]; symmetry is view state, so it is never undone. */
@@ -549,7 +560,7 @@ class StudioViewModel(
 
     private val guideController = GuideController({ doc }, _state, ::markDirty)
     private val layers = LayerController(
-        document = { doc }, history = history, scope = viewModelScope, exec = ::exec,
+        document = ::documentForEdit, history = history, scope = viewModelScope, exec = ::exec,
         limit = { _state.value.layerLimit }, refreshLayers = ::refreshLayers, markDirty = ::markDirty,
         invalidate = { canvas?.invalidate(null, null) },
         finishShape = { finishShape(commit = true) },
@@ -561,7 +572,7 @@ class StudioViewModel(
         selectAnimationFrame = ::selectAnimationFrame,
     )
     private val adjustments = AdjustmentController(
-        document = { doc }, history = history, _state = _state, exec = ::exec,
+        document = ::documentForEdit, history = history, _state = _state, exec = ::exec,
         refreshLayers = ::refreshLayers, commitPendingOpacity = ::commitPendingOpacity,
         invalidate = { canvas?.invalidate(null, null) }, adjustTitle = { uiString(adjustTitleRes(it)) },
     )
@@ -622,7 +633,7 @@ class StudioViewModel(
             // Edits made during disk I/O must be saved before replacing the document. Reload the target
             // as it can be the same project, in which case that save changes its on-disk state.
             if (doc !== source || editRevision != revision || dirtySinceSave || saveJob?.isActive == true ||
-                stroke != null || filterBusy
+                stroke != null || paintPending || filterBusy
             ) continue
             setDocument(loaded, onDisk = true)
             break
@@ -776,7 +787,7 @@ class StudioViewModel(
         val params = currentParams()
         val nextWet = !penEraser && _state.value.mode == BrushModeUi.PAINT && _state.value.tool != ToolUi.CLONE &&
             params.special is WatercolorParams && !params.buildup && params.paint.mixIn == 0f && params.paint.dilution == 0f
-        val doc = (if (nextWet) drying?.document else null) ?: this.doc
+        if (!nextWet) publishDrying()
         val node = doc.activeNode ?: return
         if (!node.visible || node.effectivelyLocked) return
         val maskTarget = doc.activeTarget == EditTarget.MASK && node.mask != null
@@ -969,11 +980,12 @@ class StudioViewModel(
         val pending = pendingVectorStroke
         pendingVectorStroke = null
         stroke = null
+        publishDrying()
         val document = doc
         val layerId = document.activeId ?: return
         val commit = try {
             if (engine.frameWatercolor && pending == null && !strokeOnMask) {
-                val job = Drying(document, engine)
+                val job = Drying(engine)
                 strokeTiming = null
                 _state.update { it.copy(canUndo = true, canRedo = false) }
                 if (engine.hasWetWorker) {
@@ -1066,7 +1078,10 @@ class StudioViewModel(
      * letting the OutOfMemoryError take the main thread down (which the system reports as an ANR).
      */
     private fun failStroke(engine: StrokeEngine) {
-        if (lifted?.engine === engine) lifted = null
+        if (lifted?.engine === engine) {
+            lifted?.published?.complete(Unit)
+            lifted = null
+        }
         stroke = null
         discardStrokePoints()
         pendingVectorStroke = null
@@ -1121,6 +1136,7 @@ class StudioViewModel(
     override fun onBrushBrowserToggle() = toggleBrushBrowser()
 
     override fun onLongPress(docX: Float, docY: Float) {
+        publishDrying()
         // In the clone tool the long press picks the clone source instead of an eyedropper sample.
         if (_state.value.tool == ToolUi.CLONE) {
             _state.update { it.copy(cloneSource = PointUi(docX, docY), cloneOffset = null) }
@@ -1140,6 +1156,7 @@ class StudioViewModel(
      * sample as the finger long press, without its clone-source special case.
      */
     override fun onPickColor(x: Float, y: Float) {
+        publishDrying()
         val layerId = doc.activeId
         viewModelScope.launch {
             val picked = withContext(Dispatchers.Default) {
@@ -1587,6 +1604,7 @@ class StudioViewModel(
     }
 
     override fun onToolDown(x: Float, y: Float) {
+        publishDrying()
         if (filterBusy) return
         if (_state.value.tool.modifiesRasterPixels() && rejectVectorRasterEdit()) return
         if (doc.activeNode is FilterLayer &&
@@ -1834,6 +1852,7 @@ class StudioViewModel(
      * preview. Falls back to [ToolUi.BRUSH] when there is nothing to transform.
      */
     private fun startTransform() {
+        publishDrying()
         finishTransform(apply = false)
         if (rejectVectorRasterEdit()) {
             _state.update { it.copy(tool = ToolUi.BRUSH, transform = null) }
@@ -2649,6 +2668,7 @@ class StudioViewModel(
 
     /** Fills the region at ([x], [y]) of the canvas on the active layer; the region is computed off the main thread. */
     private fun bucketAt(x: Float, y: Float) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         val d = doc
         val layer = d.activeRaster?.takeIf {
@@ -2663,7 +2683,7 @@ class StudioViewModel(
         val snapshot = snapshotDocument(d)
         regionJob = viewModelScope.launch {
             val cov = withContext(Dispatchers.Default) { Region.compute(snapshot, RefSource.Canvas, px, py, bucketParams) }
-            if (token != regionRequest || d !== doc || d.modified != revision || d.activeId != layerId ||
+            if (paintPending || token != regionRequest || d !== doc || d.modified != revision || d.activeId != layerId ||
                 d.findNode(layerId) !== layer || layer.effectivelyLocked || !layer.visible || cov == null || stroke != null
             ) return@launch
             val cmd = BucketFill.command(d, layerId, cov, color, 1f, erase = false) ?: return@launch
@@ -2679,6 +2699,7 @@ class StudioViewModel(
 
     /** Runs the wand at ([x], [y]) of the active layer; the region is computed off the main thread. */
     private fun wandAt(x: Float, y: Float) {
+        publishDrying()
         val d = doc
         val px = x.toInt().coerceIn(0, d.width - 1)
         val py = y.toInt().coerceIn(0, d.height - 1)
@@ -2690,7 +2711,7 @@ class StudioViewModel(
             val coverage = withContext(Dispatchers.Default) {
                 Region.compute(snapshot, RefSource.Current, px, py, wandParams) ?: MaskGrid(d.width, d.height)
             }
-            if (token != regionRequest || d !== doc || d.modified != revision || d.activeId != activeId || stroke != null) return@launch
+            if (paintPending || token != regionRequest || d !== doc || d.modified != revision || d.activeId != activeId || stroke != null) return@launch
             SelectionEdits.combineWith(d, coverage, SelectMode.NEW, "Magic wand")?.let { exec(it) }
         }
     }
@@ -2712,12 +2733,14 @@ class StudioViewModel(
     }
 
     override fun fillSelection(erase: Boolean) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         val cmd = if (erase) SelectionEdits.delete(doc) else SelectionEdits.fill(doc, _state.value.color)
         cmd?.let { exec(it) }
     }
 
     override fun fillOutsideSelection() {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         SelectionEdits.fillOutside(doc, _state.value.color)?.let { exec(it) }
     }
@@ -2728,6 +2751,7 @@ class StudioViewModel(
      * alpha.
      */
     override fun patternFill(spec: PatternSpec, background: Rgba, ink: Rgba, opacity: Float) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return
         finishShape(commit = true)
@@ -2754,6 +2778,7 @@ class StudioViewModel(
      * bounds when a selection is active; alpha lock keeps the old alpha and a locked layer is left alone.
      */
     override fun patternQuilt(spec: QuiltSpec, background: Rgba, ink: Rgba, opacity: Float) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return
         finishShape(commit = true)
@@ -2780,6 +2805,7 @@ class StudioViewModel(
      * one history step; the selection clips it and alpha lock keeps the old alpha.
      */
     override fun stampMaterial(spec: MaterialSpec) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return
         rememberMaterial(spec, MaterialMode.STAMP)
@@ -2839,6 +2865,7 @@ class StudioViewModel(
      * as one history step. The selection and alpha lock are applied by the core, like the centre stamp.
      */
     private fun materialUp(x: Float, y: Float) {
+        publishDrying()
         materialMove(x, y)
         val points = materialPoints ?: return
         materialPoints = null
@@ -2902,6 +2929,7 @@ class StudioViewModel(
      * recorded as one history step. The selection and alpha lock are applied by the core, like the pattern fill.
      */
     private fun patternPathUp(x: Float, y: Float) {
+        publishDrying()
         patternPathMove(x, y)
         val points = patternPathPoints ?: return
         patternPathPoints = null
@@ -2960,6 +2988,8 @@ class StudioViewModel(
         prefs?.color = color
         val fill = lastFill
         if (fill != null && _state.value.tool == ToolUi.FILL) {
+            publishDrying()
+            if (lastFill !== fill) return
             fill.recolor(doc, color)
             canvas?.invalidate(fill.layerId, null)
             markDirty()
@@ -3079,6 +3109,7 @@ class StudioViewModel(
      * metadata and frames are kept; only the video block is added.
      */
     override fun startVideoMode() {
+        publishDrying()
         if (doc.video == null) {
             if (doc.animation == null || Animation.frames(doc).isEmpty()) return
             commitDocumentEdits()
@@ -3760,6 +3791,7 @@ class StudioViewModel(
      * the compositor gets a visibility map instead of changing node flags.
      */
     fun startVideoExport(uri: Uri) {
+        publishDrying()
         val options = pendingVideoExport ?: return
         pendingVideoExport = null
         val meta = doc.video ?: return
@@ -4007,6 +4039,7 @@ class StudioViewModel(
      * entry, no timelapse frame and no dirty flag.
      */
     private fun startVideoPlayback() {
+        publishDrying()
         val meta = doc.video ?: return
         val duration = Video.durationTicks(meta)
         if (duration <= 0L) return
@@ -4320,6 +4353,7 @@ class StudioViewModel(
      * mask and position in the stack are kept; the group id is what [AnimationMeta] points at.
      */
     override fun startAnimation() {
+        publishDrying()
         if (doc.animation != null) {
             // Orphaned metadata left by an undo that removed the frame group: start over cleanly.
             if (Animation.frames(doc).isNotEmpty()) return
@@ -4349,6 +4383,7 @@ class StudioViewModel(
 
     /** Adds a copy of frame [sourceId] (default: the active frame) directly above it in its track. */
     private fun addFrame(sourceId: String?) {
+        publishDrying()
         if (doc.animation == null) return
         if (doc.layerCount() >= _state.value.layerLimit) return
         stopAnimationPlayback()
@@ -4374,6 +4409,7 @@ class StudioViewModel(
 
     /** Deletes frame [id] from its track when at least one frame remains there. */
     private fun deleteFrame(id: String) {
+        publishDrying()
         stopAnimationPlayback()
         val before = editingFramesFor(id)
         if (before.size <= 1) return
@@ -4400,6 +4436,7 @@ class StudioViewModel(
     }
 
     override fun selectAnimationFrame(id: String) {
+        publishDrying()
         val frames = editingFramesFor(id)
         val frame = frames.firstOrNull { it.id == id } ?: return
         if (_state.value.videoPanelOpen || videoPreviewActive) {
@@ -4447,6 +4484,7 @@ class StudioViewModel(
      * refreshed once on stop, so a 60 fps setting does not rebuild the panel every tick.
      */
     private fun startAnimationPlayback() {
+        publishDrying()
         val meta = doc.animation ?: return
         val frames = editingFrames()
         if (frames.size < 2) return
@@ -4823,6 +4861,7 @@ class StudioViewModel(
      * whole filter is a single undo step.
      */
     override fun applyFilter(params: FilterParams) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return
         // A filter edits the frame on screen: stop the preview without jumping to another frame.
@@ -4936,6 +4975,7 @@ class StudioViewModel(
 
     /** Wait for every queued write and keep the current document open on failure. */
     private suspend fun flushBeforeTransition(): Boolean {
+        awaitPendingPaint()
         if (_state.value.video?.recordingAudio == true) stopAudioRecording()
         if (stroke != null || filterBusy) {
             saveError.value = uiString(R.string.save_project_busy)
@@ -4946,6 +4986,7 @@ class StudioViewModel(
             if (dirtySinceSave) save(refreshList = false)
             val pending = saveJob
             pending?.join()
+            awaitPendingPaint()
             if (pending !== saveJob) continue
             if (!lastSaveSucceeded) return false
             if (stroke != null || filterBusy) {
@@ -4986,6 +5027,7 @@ class StudioViewModel(
      * the previous `thumb.png` during autosave; a project without one still gets it rendered.
      */
     private fun save(refreshList: Boolean, withThumbnail: Boolean = true, autoSync: Boolean = false) {
+        publishDrying()
         // A running MediaRecorder owns a file under audio/; moving the project tree now would break it.
         if (_state.value.video?.recordingAudio == true) return
         autosaveJob?.cancel()
@@ -5101,7 +5143,7 @@ class StudioViewModel(
             delay(AUTOSAVE_DELAY_MS)
             // A stroke, a transform session or a gradient preview may already have touched layer tiles and
             // hold pixels outside history: save only once all of them are done.
-            while (stroke != null || transformSession != null || gradientLayerId != null ||
+            while (stroke != null || paintPending || transformSession != null || gradientLayerId != null ||
                 liquify?.session?.touched?.isNotEmpty() == true
             ) delay(AUTOSAVE_DELAY_MS)
             autosaveJob = null
@@ -5196,6 +5238,7 @@ class StudioViewModel(
      * blend) stay editable and undoable, while the cache itself is derived state.
      */
     override fun addFilterLayer(params: FilterParams) {
+        publishDrying()
         finishShape(commit = true)
         finishTransform(apply = true)
         finishGradient(apply = true)
@@ -5266,6 +5309,7 @@ class StudioViewModel(
      * canvas, clipped by the selection, as one undo step. The Transform tool moves it afterwards.
      */
     override fun stampText(text: String, sizePx: Float) {
+        publishDrying()
         if (rejectVectorRasterEdit()) return
         finishShape(commit = true)
         finishTransform(apply = true)
@@ -5329,6 +5373,7 @@ class StudioViewModel(
     }
 
     private fun applyCanvasOp(op: CanvasOp, name: String) {
+        publishDrying()
         finishShape(commit = true)
         finishTransform(apply = true)
         finishGradient(apply = true)
@@ -5465,6 +5510,7 @@ class StudioViewModel(
     override fun driveSaveDrawing() = driveOperation {
         val repo = drive ?: throw DriveException(0, uiString(R.string.drive_unavailable))
         if (_driveState.value.account == null) throw DriveException(0, uiString(R.string.drive_not_connected))
+        awaitPendingPaint()
         val drawing = doc
         val png = drawing.encodeBitmap(Bitmap.CompressFormat.PNG, 100, transparent = false)
         val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date())
@@ -5635,6 +5681,7 @@ class StudioViewModel(
     // ---- helpers ----
 
     private fun exec(cmd: Command) {
+        publishDrying()
         finishShape(commit = true)
         finishTransform(apply = true)
         finishGradient(apply = true)

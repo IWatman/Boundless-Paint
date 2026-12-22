@@ -289,6 +289,35 @@ class StudioRegressionTest {
     }
 
     @Test
+    fun documentNameDuringWatercolorDryingDoesNotPublishPixels() {
+        runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
+        instrumentation.runOnMainSync {
+            vm.selectBrush("watercolor.wet_wash")
+            assertEquals("watercolor.wet_wash", vm.state.value.currentBrushId)
+            vm.setBrushSize(12f)
+            val doc = document()
+            val pixels = doc.activeRaster!!.pixels
+            assertTrue(pixels.keys().isEmpty())
+            vm.onStrokeBegin(InputPoint(10f, 32f, isStylus = true))
+            vm.onStrokeMove((1..10).map {
+                InputPoint(10f + 4f * it, 32f, timeMs = it * 8L, isStylus = true)
+            })
+            vm.onStrokeEnd()
+            // This block owns Main. The worker's publication callback cannot run until it returns,
+            // so even a worker that already finished must leave the live document untouched.
+            assertTrue("Drying must not publish the stroke inline", pixels.keys().isEmpty())
+            assertEquals("Regression", vm.documentName)
+            assertSame(doc, document())
+            assertTrue("Reading metadata must not join drying and publish its pixels", pixels.keys().isEmpty())
+            // Saving is an explicit dependent operation and must join and publish before taking its snapshot.
+            vm.save()
+            val pixel = FloatArray(4)
+            pixels.getPixel(30, 32, pixel)
+            assertTrue("Save must include the stroke that was still drying", pixel[3] > 0f)
+        }
+    }
+
+    @Test
     fun immediateUndoAndSaveDuringWatercolorDrying() {
         runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
         var id = ""
