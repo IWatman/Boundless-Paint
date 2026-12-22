@@ -31,3 +31,7 @@ The view model coordinates the editor. Layer and mask commands, opacity drags, a
 ## 3. make paint ordering explicit at dependent edits
 
 Document metadata reads are now side-effect free. Project transitions suspend until publication. Synchronous commands that require immediate pixel consistency, including undo and explicit save, still establish a paint barrier and can wait for unfinished work. Verified JVM suites, debug builds and 16 Android studio tests including metadata reads during drying, adjacent strokes, immediate undo and save.
+
+## 4. isolate viewport updates from editor state
+
+Canvas movement updates an independent viewport flow consumed by the toolbar and overlays. Pan and zoom no longer copy StudioUiState. Reviewed the consumers, ran the JVM checks, built both debug APKs and passed all 16 studio scenarios on Android 14.

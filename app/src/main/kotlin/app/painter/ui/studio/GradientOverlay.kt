@@ -22,7 +22,7 @@ import kotlin.math.sin
 @Composable
 fun GradientOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     val g = state.gradient ?: return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         val p0 = docToScreen(t, g.p0.x, g.p0.y)

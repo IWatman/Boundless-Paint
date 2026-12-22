@@ -31,6 +31,7 @@ internal class GuideController(
     private val document: () -> Document,
     private val _state: MutableStateFlow<StudioUiState>,
     private val markDirty: () -> Unit,
+    private val zoom: () -> Float,
 ) {
     private val doc: Document get() = document()
 
@@ -96,7 +97,7 @@ internal class GuideController(
         lines = PerspectiveOverlay.lines(
             cfg = this,
             view = DocRect(0f, 0f, doc.width.toFloat(), doc.height.toFloat()),
-            screenToDoc = 1f / _state.value.canvasTransform.zoom,
+            screenToDoc = 1f / zoom(),
         ).map { OverlayLineUi(it.a.x, it.a.y, it.b.x, it.b.y, it.role) },
     )
 

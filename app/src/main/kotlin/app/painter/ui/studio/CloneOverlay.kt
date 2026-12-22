@@ -19,7 +19,7 @@ import kotlin.math.sin
 fun CloneOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     if (state.tool != ToolUi.CLONE) return
     val source = state.cloneSource ?: return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         val p = docToScreen(t, source.x, source.y)

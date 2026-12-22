@@ -55,7 +55,7 @@ fun GuidesOverlay(state: StudioUiState, actions: StudioActions, modifier: Modifi
     val ellipse = state.ellipse
     val perspective = state.perspective
     if (ruler == null && ellipse == null && perspective == null) return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     Box(modifier) {
         if (ruler != null) {

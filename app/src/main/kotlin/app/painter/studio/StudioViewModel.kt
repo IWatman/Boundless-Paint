@@ -522,6 +522,8 @@ class StudioViewModel(
         ),
     )
     val state: StateFlow<StudioUiState> = _state
+    private val _viewport = MutableStateFlow(CanvasTransformUi())
+    val viewport: StateFlow<CanvasTransformUi> = _viewport
 
     private val _projects = MutableStateFlow<List<ProjectCardUi>>(emptyList())
     val projects: StateFlow<List<ProjectCardUi>> = _projects
@@ -558,7 +560,7 @@ class StudioViewModel(
     /** Set by [openHome]; the activity navigates back to Home and resets it. */
     val homeRequest = MutableStateFlow(false)
 
-    private val guideController = GuideController({ doc }, _state, ::markDirty)
+    private val guideController = GuideController({ doc }, _state, ::markDirty) { _viewport.value.zoom }
     private val layers = LayerController(
         document = ::documentForEdit, history = history, scope = viewModelScope, exec = ::exec,
         limit = { _state.value.layerLimit }, refreshLayers = ::refreshLayers, markDirty = ::markDirty,
@@ -748,12 +750,7 @@ class StudioViewModel(
         val viewState = view.viewState
         canvasStateJob = viewModelScope.launch {
             viewState.collect { vs ->
-                _state.update {
-                    it.copy(
-                        viewZoom = vs.zoom,
-                        canvasTransform = CanvasTransformUi(vs.zoom, vs.rotationDeg, vs.tx, vs.ty),
-                    )
-                }
+                _viewport.value = CanvasTransformUi(vs.zoom, vs.rotationDeg, vs.tx, vs.ty)
             }
         }
     }
@@ -1844,7 +1841,7 @@ class StudioViewModel(
     private val densityPx: Float get() = getApplication<Application>().resources.displayMetrics.density
 
     /** Pick radius of the handles in document pixels (about 22 dp on screen). */
-    private fun handleTolerance(): Float = 22f * densityPx / _state.value.canvasTransform.zoom.coerceAtLeast(0.01f)
+    private fun handleTolerance(): Float = 22f * densityPx / _viewport.value.zoom.coerceAtLeast(0.01f)
 
     /**
      * Starts a [TransformSession.Target.PIXELS] session on the active layer. The session itself lifts the
@@ -1944,7 +1941,7 @@ class StudioViewModel(
 
     /** Document-space position of the rotate handle above the middle of the top edge of [q]. */
     private fun rotateHandlePos(q: FloatArray): Vec2 {
-        val zoom = _state.value.canvasTransform.zoom.coerceAtLeast(0.01f)
+        val zoom = _viewport.value.zoom.coerceAtLeast(0.01f)
         val mx = (q[0] + q[2]) / 2f
         val my = (q[1] + q[3]) / 2f
         val ex = q[2] - q[0]
@@ -2000,7 +1997,7 @@ class StudioViewModel(
     private fun transformMoveTo(x: Float, y: Float) {
         val cage = transformCage ?: return
         if (transformSession == null || transformDrag == TransformDrag.NONE) return
-        val zoom = _state.value.canvasTransform.zoom.coerceAtLeast(0.01f)
+        val zoom = _viewport.value.zoom.coerceAtLeast(0.01f)
         val next = when (transformDrag) {
             TransformDrag.MOVE -> {
                 val dx = x - transformStartX
@@ -2179,7 +2176,7 @@ class StudioViewModel(
     }
 
     /** Drop distance of a stop in document pixels (48 dp on screen, converted like [handleTolerance]). */
-    private fun stopDropDistance(): Float = 48f * densityPx / _state.value.canvasTransform.zoom.coerceAtLeast(0.01f)
+    private fun stopDropDistance(): Float = 48f * densityPx / _viewport.value.zoom.coerceAtLeast(0.01f)
 
     /** Publishes the open gradient so the overlay can draw its axis and stops; null when the session is closed. */
     private fun publishGradient() {
@@ -2441,7 +2438,7 @@ class StudioViewModel(
         (doc.activeId?.let { doc.findNode(it) } as? RasterLayer)?.takeIf { !it.locked }
 
     /** Document pixels per screen pixel at the current zoom. */
-    private fun shapeScreenToDoc(): Float = 1f / _state.value.canvasTransform.zoom.coerceAtLeast(0.01f)
+    private fun shapeScreenToDoc(): Float = 1f / _viewport.value.zoom.coerceAtLeast(0.01f)
 
     /** The fill of [d] is on: the toggle is set and the shape is closed. */
     private fun shapeFilled(d: Shape): Boolean = shapeFillOn && d.closed
@@ -2963,7 +2960,7 @@ class StudioViewModel(
         updateParams { it.copy(size = size.coerceIn(it.sizeMin, it.sizeMax)) }
         saveBrushPrefs()
         val p = currentParams()
-        val zoom = _state.value.viewZoom
+        val zoom = _viewport.value.zoom
         showHud(HudUi(uiString(R.string.size), "${p.size.toInt()} px", p.size * zoom, p.sizeMax * zoom))
     }
 

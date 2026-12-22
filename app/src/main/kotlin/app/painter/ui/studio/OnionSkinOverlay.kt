@@ -17,14 +17,14 @@ private val OnionAfterTint = Color(0xFF448AFF)
 
 /**
  * Compose layer above the canvas: paints the bitmap of the neighbouring frames under the active one. It uses
- * [StudioUiState.canvasTransform] so the pictures follow pan, zoom and rotation exactly like the selection
+ * [LocalCanvasViewport] so the pictures follow pan, zoom and rotation exactly like the selection
  * overlay. The bitmaps themselves are built by the studio from the frame pixel grids.
  */
 @Composable
 fun OnionSkinOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     val animation = state.animation ?: return
     if (animation.onion.isEmpty()) return
-    val transform = state.canvasTransform
+    val transform = LocalCanvasViewport.current
     val docWidth = state.canvasWidth
     val docHeight = state.canvasHeight
     Canvas(modifier) {

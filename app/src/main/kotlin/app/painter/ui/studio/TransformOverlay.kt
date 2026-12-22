@@ -21,7 +21,7 @@ private const val ROTATE_HANDLE_DP = 26f
 /**
  * Compose layer above the GL canvas: draws the transform cage of [StudioUiState.transform] — the four corners
  * connected, a small square handle on each corner and a round rotate handle above the middle of the top edge.
- * Consumes no input; the document→screen mapping comes from [StudioUiState.canvasTransform].
+ * Consumes no input; the document→screen mapping comes from [LocalCanvasViewport].
  *
  * The cage is also what makes a drag readable while it is not being re-rendered: the pixels are only
  * refreshed at about 30 fps (see the view model), the outline follows every move.
@@ -31,7 +31,7 @@ fun TransformOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     val cage = state.transform ?: return
     val corners = cage.corners
     if (corners.size != 4) return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         val pts = corners.map { docToScreen(t, it.x, it.y) }

@@ -19,7 +19,7 @@ import kotlin.math.sin
 @Composable
 fun ManuscriptOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     if (!state.manuscriptGuides) return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val w = state.canvasWidth.toFloat()
     val h = state.canvasHeight.toFloat()
     val bleed = MaterialTheme.colorScheme.error.copy(alpha = 0.75f)

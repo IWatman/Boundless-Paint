@@ -297,7 +297,6 @@ data class VideoExportUi(
 /**
  * Complete state rendered by [StudioScreen]. [brushSize] is the diameter in document pixels,
  * opacity/flow/hardness are 0..1. [layers] are in display order (top first).
- * [viewZoom] scales the HUD brush ring to screen size.
  */
 @Immutable
 data class StudioUiState(
@@ -365,7 +364,6 @@ data class StudioUiState(
     val timelapseEnabled: Boolean = false,
     /** Recorded frames of the open project. */
     val timelapseFrames: Int = 0,
-    val viewZoom: Float = 1f,
     /** Active tool; [ToolUi.BRUSH] paints, the SELECT_* tools drag a selection. */
     val tool: ToolUi = ToolUi.BRUSH,
     /** Material the [ToolUi.MATERIAL] tool paints, null until a material is chosen from the dialog. */
@@ -391,8 +389,6 @@ data class StudioUiState(
      * connected contour run. Null while it is unknown (the bounding box is drawn instead).
      */
     val selectionContour: List<FloatArray>? = null,
-    /** Document→view mapping of the canvas, for overlays drawn by Compose. */
-    val canvasTransform: CanvasTransformUi = CanvasTransformUi(),
     /** Open adjustment editor, null when closed. */
     val adjustmentEditor: AdjustEditorUi? = null,
     /** Transform cage while the transform tool is active, null otherwise. */

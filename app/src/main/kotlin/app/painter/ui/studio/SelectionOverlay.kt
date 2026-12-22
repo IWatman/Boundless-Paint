@@ -32,7 +32,7 @@ private const val ANT_CYCLE_MS = 600
  * outline of the current selection — the real marching-ants contour when it is available, otherwise the
  * selection bounds as a dashed black/white rectangle. Consumes no input.
  *
- * The mapping to screen pixels comes from [StudioUiState.canvasTransform], which the canvas
+ * The mapping to screen pixels comes from [LocalCanvasViewport], which the canvas
  * publishes on every pan/zoom/rotate, so the overlay follows the document.
  */
 @Composable
@@ -42,7 +42,7 @@ fun SelectionOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     val bounds = state.selectionBounds
     val contour = state.selectionContour?.takeIf { it.isNotEmpty() && contourPoints(it) <= MAX_CONTOUR_POINTS }
     if (draft == null && draftPath == null && bounds == null && contour == null) return
-    val transform = state.canvasTransform
+    val transform = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     val ants = if (contour != null) rememberAntPhase() else null
     Canvas(modifier) {

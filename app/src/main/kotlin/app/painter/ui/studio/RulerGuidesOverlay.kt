@@ -19,7 +19,7 @@ import kotlin.math.sin
 @Composable
 fun RulerGuidesOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     if (!state.radialGuides && !state.arrayGuides) return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val w = state.canvasWidth.toFloat()
     val h = state.canvasHeight.toFloat()
     val color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)

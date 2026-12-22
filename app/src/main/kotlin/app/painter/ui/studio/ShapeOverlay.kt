@@ -24,7 +24,7 @@ private const val SHAPE_OUTLINE_ALPHA = 0.6f
 @Composable
 fun ShapeOverlay(state: StudioUiState, modifier: Modifier = Modifier) {
     val shape = state.shape ?: return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         if (shape.outline.size > 1) {

@@ -94,12 +94,13 @@ internal fun MainToolbar(
         OpacityParam.FLOW to stringResource(R.string.flow),
         OpacityParam.HARDNESS to stringResource(R.string.hardness),
     )
+    val viewport = LocalCanvasViewport.current
     val density = LocalDensity.current
     val popupOffset = with(density) { IntOffset(56.dp.roundToPx(), 0) }
 
     fun sizeHud(size: Float): HudUi {
-        val ring = size * state.viewZoom
-        val maxRing = (state.brushSizeMax * state.viewZoom).takeIf { it <= 1200f }
+        val ring = size * viewport.zoom
+        val maxRing = (state.brushSizeMax * viewport.zoom).takeIf { it <= 1200f }
         return HudUi(sizeLabel, "${size.roundToInt()} px", ring, maxRing)
     }
 

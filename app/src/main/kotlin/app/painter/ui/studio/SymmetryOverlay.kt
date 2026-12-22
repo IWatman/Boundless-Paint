@@ -44,7 +44,7 @@ private const val AXIS_ALPHA = 0.6f
 @Composable
 fun SymmetryOverlay(state: StudioUiState, actions: StudioActions, modifier: Modifier = Modifier) {
     val sym = state.symmetry ?: return
-    val t = state.canvasTransform
+    val t = LocalCanvasViewport.current
     val accent = MaterialTheme.colorScheme.primary
     val center = docToScreen(t, sym.centerX, sym.centerY)
     val rotate = with(LocalDensity.current) {

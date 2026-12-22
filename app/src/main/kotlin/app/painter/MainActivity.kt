@@ -40,6 +40,7 @@ import app.painter.ui.home.GalleryScreen
 import app.painter.ui.home.HomeScreen
 import app.painter.ui.home.NewCanvasScreen
 import app.painter.ui.home.UpdateDialog
+import app.painter.ui.studio.CanvasViewportProvider
 import app.painter.ui.studio.ExportDialog
 import app.painter.ui.studio.StudioScreen
 import app.painter.ui.studio.BrushModeUi
@@ -393,11 +394,13 @@ private fun Studio(vm: StudioViewModel, drive: DriveUiState) {
         vm.shareRequest.value = false
     }
 
-    StudioScreen(state = state, actions = vm, drive = drive) {
-        AndroidView(
-            factory = { ctx -> CanvasView(ctx).also(vm::attachCanvas) },
-            onRelease = vm::detachCanvas,
-        )
+    CanvasViewportProvider(vm.viewport) {
+        StudioScreen(state = state, actions = vm, drive = drive) {
+            AndroidView(
+                factory = { ctx -> CanvasView(ctx).also(vm::attachCanvas) },
+                onRelease = vm::detachCanvas,
+            )
+        }
     }
 
     exportOptions?.let { opts ->
