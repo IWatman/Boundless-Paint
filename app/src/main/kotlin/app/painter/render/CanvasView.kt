@@ -320,7 +320,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
 
     private fun postBatch(b: RenderBatch?) {
         if (b == null) return
-        renderer.post { it.applyBatch(b) }
+        renderer.postBatch(b)
         requestRender()
     }
 

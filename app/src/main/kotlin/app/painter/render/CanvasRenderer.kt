@@ -244,6 +244,15 @@ internal class CanvasRenderer(
         synchronized(opsLock) { ops.add(op) }
     }
 
+    /** Scene changes, strokes and other commands separate independent runs of tile edits. */
+    fun postBatch(batch: RenderBatch) {
+        if (!PendingPixels.accepts(batch)) return post { it.applyBatch(batch) }
+        synchronized(opsLock) {
+            val tail = ops.lastOrNull() as? PendingPixels
+            if (tail == null) ops.add(PendingPixels(batch, pool)) else tail.append(batch)
+        }
+    }
+
     // A new snapshot replaces every pixel of its tile. While GL is busy keep only
     // the latest pending copy, including deletions. A normal post (e.g. freeze,
     // undo, document change) always separates two independent batches.

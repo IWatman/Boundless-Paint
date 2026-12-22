@@ -39,3 +39,7 @@ Canvas movement updates an independent viewport flow consumed by the toolbar and
 ## 5. budget and trim reusable paint buffers
 
 Regular and wet upload buffers share 1/32 of the VM heap clamped to 2–16 MiB per canvas, previously up to 42.35 MiB together. Stopping the activity or detaching the canvas releases free staging and working tiles. Live allocations and undo history are independent. Verified 938 JVM tests including six pool checks, debug builds and 21 Android editor and GL tests.
+
+## 6. coalesce pending tile and mask uploads
+
+Consecutive pixel batches retain the latest tile per layer and coordinate and recycle displaced buffers. Scene changes and non-pixel commands remain ordered. A repeated tile inside the first batch initially failed a new test and is now covered. Verified 943 JVM tests, debug builds and 21 Android editor and GL tests.
