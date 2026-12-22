@@ -352,7 +352,17 @@ internal class CanvasRenderer(
         viewH = height.coerceAtLeast(1)
     }
 
+    private var visibleTiles = 0
+
     override fun onDrawFrame(gl: GL10?) {
+        if (!PaintMetrics.enabled) return drawFrame()
+        val start = System.nanoTime()
+        drawFrame()
+        PaintMetrics.frame(System.nanoTime() - start, visibleTiles)
+    }
+
+    private fun drawFrame() {
+        visibleTiles = 0
         synchronized(opsLock) {
             opsDrain.addAll(ops)
             ops.clear()
@@ -384,6 +394,7 @@ internal class CanvasRenderer(
 
         // Zoomed out the whole canvas is on screen: one mipmapped overview costs a fraction of the per-tile
         // textures and keeps the tile cache for the zoomed-in case (debt 6).
+        if (visible) visibleTiles = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
         val useOverview = visible && view.zoom < 1f
         if (useOverview != loggedOverview) {
             loggedOverview = useOverview
@@ -718,6 +729,7 @@ internal class CanvasRenderer(
             .order(ByteOrder.nativeOrder()).asShortBuffer().also { upload = it }
         buf.clear()
         buf.put(data)
+        PaintMetrics.upload(data.size * Short.SIZE_BYTES)
         buf.flip()
         pool.release(data)
         GL.glBindTexture(GL.GL_TEXTURE_2D, arr[i])
@@ -736,6 +748,7 @@ internal class CanvasRenderer(
             .order(ByteOrder.nativeOrder()).also { maskUpload = it }
         buf.clear()
         buf.put(data)
+        PaintMetrics.upload(data.size)
         buf.flip()
         GL.glBindTexture(GL.GL_TEXTURE_2D, arr[i])
         GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, Tile.SIZE, Tile.SIZE, GL.GL_RED, GL.GL_UNSIGNED_BYTE, buf)

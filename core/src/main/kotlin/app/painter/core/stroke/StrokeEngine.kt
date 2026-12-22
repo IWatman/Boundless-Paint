@@ -374,6 +374,7 @@ class StrokeEngine(
         pipeline = WetPipeline(checkNotNull(watercolor), scheduler, executor, obtain, recycle)
     }
 
+    val pendingWetBatches get() = pipeline?.pendingBatches ?: 0
     val hasWetWorker get() = pipeline != null
     val needsWetAnimation get() = tipNeedsRefresh || pipeline?.fading == true
 

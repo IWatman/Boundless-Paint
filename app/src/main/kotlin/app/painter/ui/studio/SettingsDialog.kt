@@ -1,5 +1,6 @@
 package app.painter.ui.studio
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ fun SettingsDialog(
     state: StudioUiState,
     actions: StudioActions,
     drive: DriveUiState = DriveUiState(),
+    onToggleMetrics: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -96,6 +98,7 @@ fun SettingsDialog(
                 Section(stringResource(R.string.settings_about))
                 Text(
                     stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+                    modifier = Modifier.combinedClickable(onLongClick = onToggleMetrics, onClick = {}),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(

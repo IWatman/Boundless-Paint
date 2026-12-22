@@ -77,6 +77,7 @@ fun StudioScreen(
     drive: DriveUiState = DriveUiState(),
     canvas: @Composable () -> Unit,
 ) {
+    var diagnostics by remember { mutableStateOf(false) }
     var localHud by remember { mutableStateOf<HudUi?>(null) }
     var filtersOpen by remember { mutableStateOf(false) }
     var filterLayerOpen by remember { mutableStateOf(false) }
@@ -214,7 +215,8 @@ fun StudioScreen(
         )
     }
     if (state.settingsOpen) {
-        SettingsDialog(state = state, actions = actions, drive = drive, onDismiss = actions::closeSettings)
+        SettingsDialog(state = state, actions = actions, drive = drive, onDismiss = actions::closeSettings,
+            onToggleMetrics = { diagnostics = !diagnostics; actions.closeSettings() })
     }
     if (timelapseOpen) {
         TimelapseDialog(state = state, actions = actions, onDismiss = { timelapseOpen = false })
@@ -332,6 +334,7 @@ fun StudioScreen(
                     .padding(8.dp),
             )
 
+            if (diagnostics) MetricsOverlay(Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 12.dp))
             val hud = localHud ?: state.hud
             if (hud != null) {
                 Hud(

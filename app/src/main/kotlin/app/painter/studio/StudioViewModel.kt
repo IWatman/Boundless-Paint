@@ -166,6 +166,7 @@ import app.painter.drive.DriveRepository
 import app.painter.drive.DriveSettings
 import app.painter.drive.DriveTokenRequester
 import app.painter.render.CanvasInputListener
+import app.painter.render.PaintMetrics
 import app.painter.render.CanvasView
 import app.painter.timelapse.TimelapseEncoder
 import app.painter.timelapse.TimelapseStore
@@ -936,6 +937,13 @@ class StudioViewModel(
     }
 
     override fun onStrokeMove(points: List<InputPoint>) {
+        if (!PaintMetrics.enabled) return handleStrokeMove(points)
+        val start = System.nanoTime()
+        handleStrokeMove(points)
+        PaintMetrics.input(System.nanoTime() - start, queuedStrokePoints.size + (stroke?.pendingWetBatches ?: 0))
+    }
+
+    private fun handleStrokeMove(points: List<InputPoint>) {
         val engine = stroke ?: return
         val view = canvas
         if (engine.frameWatercolor) {
@@ -961,9 +969,11 @@ class StudioViewModel(
     private fun renderStrokePoints(engine: StrokeEngine, points: List<InputPoint>, preview: Boolean = true) {
         try {
             val timing = strokeTiming
-            val start = if (timing != null) System.nanoTime() else 0L
+            val measure = PaintMetrics.enabled
+            val start = if (timing != null || measure) System.nanoTime() else 0L
             engine.add(points)
-            val rasterEnd = if (timing != null) System.nanoTime() else 0L
+            val rasterEnd = if (timing != null || measure) System.nanoTime() else 0L
+            if (measure) PaintMetrics.brush(rasterEnd - start)
             if (preview) flushStroke(engine)
             if (timing != null) {
                 timing.batches++

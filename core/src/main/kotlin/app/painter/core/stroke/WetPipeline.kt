@@ -22,6 +22,8 @@ internal class WetPipeline(
     private var tail = CompletableFuture.completedFuture<Void>(null)
     private var packing: CompletableFuture<Void>? = null
     private var sent = 0L
+    @Volatile private var processed = 0L
+    val pendingBatches get() = (sent - processed).toInt()
     private var requested = 0L
     private var fullRequested = false
     private var more = false
@@ -37,6 +39,7 @@ internal class WetPipeline(
             if (!cancelled) {
                 wet.deposit(batch)
                 if (elapsed > 0) wet.advance(elapsed)
+                processed++
                 batch.clear()
                 if (batch.capacity <= 256 && spare.size < 8) spare.add(batch)
             }
