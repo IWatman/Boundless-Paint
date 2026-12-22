@@ -7,6 +7,7 @@ import android.util.Log
 import app.painter.core.blend.BlendMode
 import app.painter.core.raster.Tile
 import app.painter.core.raster.TileKey
+import app.painter.core.filter.StampParams
 import app.painter.core.stroke.WetPreview
 import app.painter.core.stroke.WetTip
 import java.nio.ByteBuffer
@@ -74,6 +75,7 @@ internal class CanvasRenderer(
     private var blendProg = 0
     private var uDst = 0; private var uSrc = 0; private var uBuf = 0; private var uClip = 0
     private var uMode = 0; private var uOpacity = 0; private var uPreview = 0
+    private var uStamp = 0
     private var uPreviewOpacity = 0; private var uStrokeMode = 0; private var uStrokeStrength = 0
     private var uAlphaLock = 0; private var uUseClip = 0
     private var uMask = 0; private var uClipMask = 0
@@ -134,6 +136,21 @@ internal class CanvasRenderer(
 
     private var dirty = BooleanArray(0)
     private var dirtyCount = 0
+
+    private var stampLayer: String? = null
+    private var stampParams: StampParams? = null
+
+    /** Display-only effect. The saved document and undo patch always use Filters.apply. */
+    fun setStampPreview(layerId: String?, params: StampParams?) {
+        if (stampLayer == layerId && stampParams == params) return
+        val old = stampLayer
+        stampLayer = layerId
+        stampParams = params
+        for (id in listOfNotNull(old, layerId).distinct()) {
+            val textures = layerTex[id] ?: continue
+            for (i in textures.indices) if (textures[i] != 0) markDirtyIndex(i)
+        }
+    }
 
     private var previewLayerId: String? = null
     private var previewErase = false
@@ -591,6 +608,8 @@ internal class CanvasRenderer(
 
     /** Re-initializes all document state for a [w]Г—[h] document (or none if 0). */
     fun resetDocument(w: Int, h: Int) {
+        stampLayer = null
+        stampParams = null
         deleteAllLayerTextures()
         deleteAllMaskTextures()
         deleteAllLuts()
@@ -846,7 +865,8 @@ internal class CanvasRenderer(
                 }
                 val dry = if (s.id == dryingLayer) dryingTex[i] else 0
                 if (tex == 0 && preview != Shaders.PREVIEW_PAINT && preview != Shaders.PREVIEW_WET && dry == 0) continue
-                dst = blendPass(dst, tex, previewTex[i], clipTex, modeIndex(s.mode), s.opacity, preview, s.alphaLock, mask, clipMask, dry, tipIndex)
+                dst = blendPass(dst, tex, previewTex[i], clipTex, modeIndex(s.mode), s.opacity, preview, s.alphaLock, mask, clipMask, dry, tipIndex,
+                    if (s.id == stampLayer) stampParams else null)
                 continue
             }
             if (s.mode == BlendMode.PASSTHROUGH) {
@@ -945,6 +965,7 @@ internal class CanvasRenderer(
         clipMask: MaskRef? = null,
         dry: Int = 0,
         tipIndex: Int = -1,
+        stamp: StampParams? = null,
     ): Target {
         val out = acquire()
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, out.fbo)
@@ -999,6 +1020,7 @@ internal class CanvasRenderer(
         }
         GL.glUniform1i(uTrailCount, count)
         GL.glUniform1i(uPreview, preview)
+        GL.glUniform2f(uStamp, stamp?.threshold?.coerceIn(0f, 1f) ?: 0f, stamp?.strength?.coerceIn(0f, 1f) ?: 0f)
         GL.glUniform1f(uPreviewOpacity, previewOpacity)
         GL.glUniform1i(uStrokeMode, previewStrokeMode)
         GL.glUniform1f(uStrokeStrength, previewStrokeStrength)
@@ -1062,6 +1084,7 @@ internal class CanvasRenderer(
         uMode = GL.glGetUniformLocation(blendProg, "u_mode")
         uOpacity = GL.glGetUniformLocation(blendProg, "u_opacity")
         uPreview = GL.glGetUniformLocation(blendProg, "u_preview")
+        uStamp = GL.glGetUniformLocation(blendProg, "u_stamp")
         uPreviewOpacity = GL.glGetUniformLocation(blendProg, "u_previewOpacity")
         uStrokeMode = GL.glGetUniformLocation(blendProg, "u_strokeMode")
         uStrokeStrength = GL.glGetUniformLocation(blendProg, "u_strokeStrength")
@@ -1165,6 +1188,10 @@ internal class CanvasRenderer(
         GL.glBindTexture(GL.GL_TEXTURE_2D, t)
         GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, GL.GL_RGBA16F, width, height)
         setNearest()
+        if (width == WetPreview.WIDTH && height == WetPreview.HEIGHT) {
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        }
         return t
     }
 

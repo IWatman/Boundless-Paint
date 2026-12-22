@@ -182,7 +182,12 @@ private enum class FilterKindUi(val label: Int) {
  * needs, plus a common strength. Apply closes the dialog and runs the filter on the active layer.
  */
 @Composable
-fun FilterDialog(ink: Rgba, onDismiss: () -> Unit, onApply: (FilterParams) -> Unit) {
+fun FilterDialog(
+    ink: Rgba,
+    onDismiss: () -> Unit,
+    onStampPreview: ((StampParams?) -> Unit)? = null,
+    onApply: (FilterParams) -> Unit,
+) {
     var kind by remember { mutableStateOf(FilterKindUi.BLUR) }
     var radius by remember { mutableFloatStateOf(8f) }
     var amount by remember { mutableFloatStateOf(1f) }
@@ -321,6 +326,14 @@ fun FilterDialog(ink: Rgba, onDismiss: () -> Unit, onApply: (FilterParams) -> Un
         pencilLine, oilRadius, oilLevels, frameWidth, frameBlur,
         tableWidth, tableCorner, tableInk, rainDensity, rainAngle, rainLength, rainOpacity, rainSeed,
     )
+    if (onStampPreview != null && params is StampParams) {
+        androidx.compose.runtime.DisposableEffect(onStampPreview) {
+            onDispose { onStampPreview(null) }
+        }
+        androidx.compose.runtime.LaunchedEffect(onStampPreview, params) {
+            onStampPreview(params)
+        }
+    }
     val percent = { v: Float -> "${(v * 100).roundToInt()}%" }
 
     AlertDialog(

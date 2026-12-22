@@ -14,6 +14,7 @@ import app.painter.core.fill.PatternSpec
 import app.painter.core.fill.QuiltSpec
 import app.painter.core.fill.Spread
 import app.painter.core.filter.FilterParams
+import app.painter.core.filter.StampParams
 import app.painter.core.guide.OverlayRole
 import app.painter.core.history.MaskInit
 import app.painter.core.material.MaterialKind
@@ -994,6 +995,7 @@ interface StudioActions {
     fun setDoubleTapFits(enabled: Boolean) {}
     /** Document toggle "gamma-correct": blend layers in linear light (saved with the project). */
     fun setGammaCorrect(on: Boolean) {}
+    fun previewStamp(params: StampParams?) {}
     /** Applies a destructive filter to the active layer; a selection clips it (spec/filters.md). */
     fun applyFilter(params: FilterParams) {}
     /** Adds a live filter layer at the top of the root: it filters everything below it (M3). */

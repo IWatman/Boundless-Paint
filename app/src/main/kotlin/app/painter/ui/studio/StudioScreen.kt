@@ -97,6 +97,7 @@ fun StudioScreen(
         FilterDialog(
             ink = state.color,
             onDismiss = { filtersOpen = false },
+            onStampPreview = actions::previewStamp,
             onApply = { params ->
                 filtersOpen = false
                 actions.applyFilter(params)

@@ -43,3 +43,7 @@ Regular and wet upload buffers share 1/32 of the VM heap clamped to 2–16 MiB p
 ## 6. coalesce pending tile and mask uploads
 
 Consecutive pixel batches retain the latest tile per layer and coordinate and recycle displaced buffers. Scene changes and non-pixel commands remain ordered. A repeated tile inside the first batch initially failed a new test and is now covered. Verified 943 JVM tests, debug builds and 21 Android editor and GL tests.
+
+## 7. use hardware pigment interpolation and preview Stamp on the GPU
+
+Wet previews use a single hardware-filtered pigment lookup with separate packed grain. The Stamp dialog previews threshold and strength for eligible raster layers without an active selection. Applying the filter and computing saved pigment stay on the CPU. Verified JVM suites and 23 Android tests, including CPU comparisons, cancellation, untouched document pixels, both sides of a wet tile seam and six interpolation points. The seam fixture now uses the production linear sampler at the original tolerance.

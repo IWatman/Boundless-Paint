@@ -167,6 +167,7 @@ uniform int u_mode;
 uniform float u_opacity;
 uniform int u_preview;
 uniform float u_previewOpacity;
+uniform vec2 u_stamp; // threshold, strength
 uniform int u_strokeMode;
 uniform float u_strokeStrength;
 uniform bool u_alphaLock;
@@ -189,8 +190,9 @@ vec4 strokePixel(highp sampler2D image, ivec2 p) {
     ivec2 a = ivec2(uv);
     ivec2 b = a + ivec2(1,0), c = a + ivec2(0,1), d = a + ivec2(1,1);
     vec2 f = fract(uv);
-    vec4 pigment = mix(mix(texelFetch(image,a,0), texelFetch(image,b,0), f.x),
-                       mix(texelFetch(image,c,0), texelFetch(image,d,0), f.x), f.y);
+    // Pigment occupies the left 130 columns including the one-cell border.
+    // Hardware interpolation stays inside that border. Grain is packed separately.
+    vec4 pigment = textureLod(image, (uv + 0.5) / vec2(textureSize(image, 0)), 0.0);
     float grain = mix(mix(grainAt(image,a), grainAt(image,b), f.x),
                       mix(grainAt(image,c), grainAt(image,d), f.x), f.y);
     pigment *= 1.0 + 0.06 * (2.0 * grain - 1.0);
@@ -250,6 +252,10 @@ void main() {
         b = mix(b, estimate, coverage);
         if (u_preview == 2) l *= 1.0 - b.a;
         else l = paintStroke(l, b, u_strokeMode, u_strokeStrength);
+    }
+    if (u_stamp.y > 0.0 && l.a > 0.0) {
+        float lum = dot(l.rgb, vec3(0.30, 0.59, 0.11)) / l.a;
+        l.rgb = mix(l.rgb, vec3(step(u_stamp.x, lum) * l.a), u_stamp.y);
     }
     o = compositeG(u_mode, d, l * f, u_gamma);
 }

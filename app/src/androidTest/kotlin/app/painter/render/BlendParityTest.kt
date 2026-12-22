@@ -73,6 +73,9 @@ class BlendParityTest {
             val tex = gl.texture(GL.GL_RGBA16F, width = WetPreview.WIDTH, height = WetPreview.HEIGHT)
             bindSampler(0, blank)
             bindSampler(2, tex)
+            // Match the wet pigment sampler in CanvasRenderer.createSampledTexture.
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
             val cpu = FloatArray(4)
             var painted = 0
             for ((tx, data) in tiles) {
@@ -265,6 +268,117 @@ class BlendParityTest {
             renderer.releaseWet()
             check(center() == white)
             e.cancel()
+        }
+    }
+
+    @Test
+    fun stampPreviewMatchesCpuAndCancelRestoresTheActiveLayer() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(256, 256)
+            val layer = doc.activeRaster!!
+            for (y in 0 until 256) for (x in 0 until 256) {
+                layer.pixels.setPixel(x, y, 0.18f * 0.6f, 0.4f * 0.6f, 0.7f * 0.6f, 0.6f)
+            }
+            val source = FloatArray(4).also { layer.pixels.getPixel(128, 128, it) }
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(256, 256)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            // Align one document pixel's centre with the pbuffer pixel's centre.
+            renderer.setView(ViewTransform().apply { placeDocPoint(128.5f, 128.5f, 0.5f, 0.5f, 1f, 0f) })
+            fun compare(params: app.painter.core.filter.StampParams?) {
+                renderer.setStampPreview(if (params == null) null else layer.id, params)
+                renderer.onDrawFrame(null)
+                val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                gl.checkGl("stamp preview $params")
+                val cpu = layer.pixels.copy()
+                if (params != null) app.painter.core.filter.Filters.apply(layer.id, cpu, params, threads = 1)
+                val expected = FloatArray(4).also { cpu.getPixel(128, 128, it) }
+                for (ch in 0..2) {
+                    val opaque = expected[ch] + 1f - expected[3]
+                    org.junit.Assert.assertEquals("stamp $params channel $ch", opaque,
+                        (bytes.get(ch).toInt() and 255) / 255f, 0.01f)
+                }
+                org.junit.Assert.assertEquals(255, bytes.get(3).toInt() and 255)
+                val live = FloatArray(4).also { layer.pixels.getPixel(128, 128, it) }
+                org.junit.Assert.assertArrayEquals("Preview must leave document pixels untouched", source, live, 0f)
+            }
+            compare(null)
+            for (threshold in listOf(0.2f, 0.7f)) for (strength in listOf(0f, 0.45f, 1f)) {
+                compare(app.painter.core.filter.StampParams(threshold = threshold, strength = strength))
+            }
+            compare(null)
+        }
+    }
+
+    @Test
+    fun rendererInterpolatesNonuniformWetPigmentOverOpaquePaper() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(256, 256)
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(256, 256)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            val data = pool.obtainWet()
+            data.fill(0)
+            for (y in 0 until WetPreview.HEIGHT) {
+                for (x in 0 until WetPreview.HEIGHT) {
+                    val offset = (y * WetPreview.WIDTH + x) * 4
+                    val pigment = floatArrayOf(0.05f + x % 5 * 0.035f, 0.03f + y % 7 * 0.03f,
+                        0.015f + (x + 2 * y) % 9 * 0.02f, 0.45f + (x + y) % 3 * 0.06f)
+                    for (ch in 0..3) data[offset + ch] = app.painter.core.raster.Half.fromFloat(pigment[ch])
+                }
+                // Four grain samples occupy one texel after the pigment columns.
+                val grain = (y * WetPreview.WIDTH + WetPreview.HEIGHT) * 4
+                data.fill(app.painter.core.raster.Half.fromFloat(0.5f), grain, grain + WetPreview.HEIGHT)
+            }
+            val reference = data.copyOf()
+            val opacity = 0.75f
+            renderer.applyPreview(doc.activeId!!, false, opacity, true, emptyList(), longArrayOf())
+            renderer.postPreview(doc.activeId!!, listOf(TileUpload(doc.activeId!!, 0, 0, data)), wet = true)
+            fun cell(x: Int, y: Int, ch: Int) =
+                app.painter.core.raster.Half.toFloat(reference[(y * WetPreview.WIDTH + x) * 4 + ch])
+            for ((x, y) in listOf(30 to 55, 31 to 54, 80 to 81, 127 to 128, 128 to 127, 220 to 222)) {
+                renderer.setView(ViewTransform().apply {
+                    placeDocPoint(x + 0.5f, y + 0.5f, 0.5f, 0.5f, 1f, 0f)
+                })
+                renderer.onDrawFrame(null)
+                val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                gl.checkGl("wet hardware interpolation ($x,$y)")
+                val u = (x + 0.5f) * 0.5f + 0.5f
+                val v = (y + 0.5f) * 0.5f + 0.5f
+                val ix = u.toInt()
+                val iy = v.toInt()
+                val fx = u - ix
+                val fy = v - iy
+                val expected = FloatArray(4) { ch ->
+                    val top = cell(ix, iy, ch) * (1f - fx) + cell(ix + 1, iy, ch) * fx
+                    val bottom = cell(ix, iy + 1, ch) * (1f - fx) + cell(ix + 1, iy + 1, ch) * fx
+                    (top * (1f - fy) + bottom * fy) * opacity
+                }
+                for (ch in 0..2) {
+                    org.junit.Assert.assertEquals("wet ($x,$y) channel $ch", expected[ch] + 1f - expected[3],
+                        (bytes.get(ch).toInt() and 255) / 255f, 0.01f)
+                }
+                org.junit.Assert.assertEquals(255, bytes.get(3).toInt() and 255)
+            }
+            check(doc.activeRaster!!.pixels.keys().isEmpty()) { "Wet preview changed document pixels" }
         }
     }
 

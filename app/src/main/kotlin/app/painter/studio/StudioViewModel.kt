@@ -72,6 +72,7 @@ import app.painter.core.fill.Region
 import app.painter.core.fill.RegionParams
 import app.painter.core.fill.Spread
 import app.painter.core.filter.FilterParams
+import app.painter.core.filter.StampParams
 import app.painter.core.filter.Filters
 import app.painter.core.guide.SnapContext
 import app.painter.core.history.AddLayer
@@ -4858,12 +4859,25 @@ class StudioViewModel(
         canvas?.invalidate(null, null)
     }
 
+    override fun previewStamp(params: StampParams?) {
+        val layer = doc.activeRaster
+        if (params == null || layer == null || layer is FilterLayer || layer is VectorLayer ||
+            !layer.visible || layer.effectivelyLocked || doc.selection.coverageOrNull() != null ||
+            filterBusy || stroke != null || videoPreviewActive || _state.value.video?.playing == true
+        ) {
+            canvas?.previewStamp(null, null)
+            return
+        }
+        canvas?.previewStamp(layer.id, params)
+    }
+
     /**
      * Runs [params] over the active layer (spec/filters.md). The layer is filtered on a private copy on a worker
      * thread; the result is committed with one [TilePatchCommand], so a large radius never blocks the UI and the
      * whole filter is a single undo step.
      */
     override fun applyFilter(params: FilterParams) {
+        canvas?.previewStamp(null, null)
         publishDrying()
         if (rejectVectorRasterEdit()) return
         if (filterBusy || stroke != null) return
