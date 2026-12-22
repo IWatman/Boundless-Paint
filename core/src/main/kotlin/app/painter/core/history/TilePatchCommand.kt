@@ -15,7 +15,10 @@ import app.painter.core.raster.TilePatch
 class TilePatchCommand(
     val patch: TilePatch,
     override val name: String = "Stroke",
-) : Command {
+) : Command, ChangedTiles {
+    internal var packingAttempted = false
+    override fun changedKeys() = patch.before.keys + patch.after.keys
+
     override fun apply(doc: Document) {
         val l = layer(doc)
         requireUnlocked(l)

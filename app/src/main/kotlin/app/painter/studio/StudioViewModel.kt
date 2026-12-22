@@ -84,6 +84,7 @@ import app.painter.core.history.GroupNodes
 import app.painter.core.history.History
 import app.painter.core.history.MaskInit
 import app.painter.core.history.MaskPatchCommand
+import app.painter.core.history.ChangedTiles
 import app.painter.core.history.TilePatchCommand
 import app.painter.core.history.VectorStrokeCommand
 import app.painter.core.history.snapshotTiles
@@ -623,7 +624,8 @@ class StudioViewModel(
         history.onChanged = { command ->
             lastFill = null
             markDirty()
-            refreshFilterLayers((command as? TilePatchCommand)?.patch)
+            refreshFilterLayers(command as? ChangedTiles)
+            compactHistory()
             refreshLayers()
             scheduleTimelapse()
         }
@@ -5313,9 +5315,28 @@ class StudioViewModel(
         canvas?.invalidate(null, null)
     }
 
-    private fun refreshFilterLayers(patch: TilePatch? = null) {
+    private var packingJob: Job? = null
+
+    /** One worker at a time bounds transient scratch and avoids retaining a queue of evicted commands. */
+    private fun compactHistory() {
+        if (packingJob?.isActive == true || history.undoSize < 2) return
+        packingJob = viewModelScope.launch {
+            while (true) {
+                val task = history.nextPacking() ?: break
+                try {
+                    withContext(Dispatchers.Default) { task.run() }
+                } catch (_: OutOfMemoryError) {
+                    TilePool.shared.clearFree()
+                    break // the original command remains in the history
+                }
+                history.install(task)
+            }
+        }
+    }
+
+    private fun refreshFilterLayers(patch: ChangedTiles? = null) {
         if (doc.root.children.none { it is FilterLayer && it.visible }) return
-        val changed = patch?.let { it.before.keys + it.after.keys }
+        val changed = patch?.changedKeys()
         LiveFilterRefresh.refresh(doc, changed, STROKE_THREADS) { id, keys -> canvas?.invalidate(id, keys) }
     }
 

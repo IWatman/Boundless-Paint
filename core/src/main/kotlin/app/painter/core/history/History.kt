@@ -107,6 +107,30 @@ class History(
         onChanged?.invoke(null)
     }
 
+    /** Call on the owner thread. Keep the latest undo immediately available. */
+    fun nextPacking(): HistoryPacking? {
+        for (i in 0 until undoStack.lastIndex) {
+            val command = undoStack[i] as? TilePatchCommand ?: continue
+            if (command.packingAttempted || command.byteSize == 0L) continue
+            command.packingAttempted = true
+            return HistoryPacking(command)
+        }
+        return null
+    }
+
+    /** The worker never mutates the stacks. Ignore results made stale by edits, eviction or clear. */
+    fun install(task: HistoryPacking): Boolean {
+        val packed = task.result ?: return false
+        for (stack in listOf(undoStack, redoStack)) {
+            val i = stack.indexOfFirst { it === task.original }
+            if (i < 0) continue
+            stack[i] = packed
+            totalBytes += packed.byteSize - task.original.byteSize
+            return true
+        }
+        return false
+    }
+
     private fun evict() {
         while (undoStack.size > maxSteps || (totalBytes > maxBytes && undoStack.size > 1)) {
             totalBytes -= undoStack.removeFirst().byteSize

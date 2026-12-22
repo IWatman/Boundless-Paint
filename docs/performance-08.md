@@ -29,3 +29,7 @@ Ordinary brush preview textures are initialized in full. Subsequent transfers co
 ## 7. skip empty brush fragments and preview Sheer in the GPU compositor
 
 Ordinary previews skip the brush work outside occupied rows. Watercolor skips grain fetches for empty pigment and rejects trail fragments before square roots. Sheer uses canvas coordinates in the same live preview pass as Stamp. Final filters and wet simulation stay on the CPU. Verified JVM suites, APKs and 27 Android scenarios, including CPU/GPU comparisons across both tile axes, cancellation and three strengths. No GPU speedup is inferred from parity checks.
+
+## 8. compress older raster history entries off the UI thread
+
+History keeps the latest undo entry raw when scheduling and packs older binary16 snapshots with LZ4 on one worker. Only smaller results still in undo or redo are installed. Precise float tiles remain unmodified. Verified 972 JVM tests, debug builds and 18 Android editor scenarios including queued saves and repeated undo/redo.
