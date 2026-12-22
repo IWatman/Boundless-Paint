@@ -608,6 +608,69 @@ class StudioRegressionTest {
         }
     }
 
+    @Test
+    fun successiveStrokesUnderLiveBlurRemainExactThroughUndoRedo() = runBlocking {
+        withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } }
+        withContext(Dispatchers.Main) {
+            // Four columns leave the last tile outside the blur halo, exercising incremental refresh.
+            assertTrue(vm.createDocument("Live blur strokes", 800, 96))
+            val doc = document()
+            val paint = doc.activeRaster!!
+            vm.addFilterLayer(BlurParams(radius = 4f))
+            val filter = doc.activeRaster as FilterLayer
+            assertTrue(filter.visible)
+            assertTrue(doc.paper.visible)
+            vm.selectLayer(paint.id)
+            vm.selectBrush("markers.round")
+            assertEquals("markers.round", vm.state.value.currentBrushId)
+            vm.setBrushSize(10f)
+            val distant = filter.pixels.get(3, 0)!!
+            fun assertFilterMatchesFull() {
+                assertSame("Unchanged filter tile was rebuilt", distant, filter.pixels.get(3, 0))
+                val expected = TileGrid(doc.width, doc.height)
+                app.painter.core.blend.Compositor.flattenInto(doc,
+                    doc.root.children.takeWhile { it !== filter }, includePaper = true, dst = expected)
+                app.painter.core.filter.Filters.applyToGrid(expected, filter.params, threads = 1)
+                assertEquals(expected.keys(), filter.pixels.keys())
+                for (key in expected.keys()) assertTrue("stale live blur tile $key",
+                    expected.get(key)!!.contentEquals(filter.pixels.get(key)!!))
+            }
+            val states = mutableListOf(paint.pixels.copy())
+            for ((index, y) in listOf(16f, 48f, 80f).withIndex()) {
+                val start = index * 100L
+                vm.onStrokeBegin(InputPoint(235f, y, timeMs = start, isStylus = true))
+                vm.onStrokeMove((1..10).map {
+                    InputPoint(235f + it * 4f, y, timeMs = start + it * 8L, isStylus = true)
+                })
+                vm.onStrokeEnd()
+                val pixel = FloatArray(4)
+                for (x in listOf(250, 255, 256, 265)) {
+                    paint.pixels.getPixel(x, y.toInt(), pixel)
+                    assertTrue("missing stroke $index at $x", pixel[3] > 0f)
+                }
+                states.add(paint.pixels.copy())
+                assertFilterMatchesFull()
+            }
+            fun assertPaint(expected: TileGrid) {
+                assertEquals(expected.keys(), paint.pixels.keys())
+                for (key in expected.keys()) assertTrue("paint tile $key",
+                    expected.get(key)!!.contentEquals(paint.pixels.get(key)!!))
+            }
+            repeat(2) {
+                for (i in 2 downTo 0) {
+                    vm.undo()
+                    assertPaint(states[i])
+                    assertFilterMatchesFull()
+                }
+                for (i in 1..3) {
+                    vm.redo()
+                    assertPaint(states[i])
+                    assertFilterMatchesFull()
+                }
+            }
+        }
+    }
+
     private fun document(): Document = StudioViewModel::class.java.getDeclaredField("doc").run {
         isAccessible = true
         get(vm) as Document

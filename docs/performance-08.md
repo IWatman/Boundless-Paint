@@ -37,3 +37,30 @@ History keeps the latest undo entry raw when scheduling and packs older binary16
 ## 9. extract selection presentation and fix stale layer thumbnails
 
 SelectionPresenter computes contours off the UI thread from batches of eight tiles and their neighbours. A changed mask supersedes older work. LayerThumbnailCache checks tile identity and version and holds weak references to grids, tiles and images. Verified 976 JVM tests including same-version replacements, undo, a nine-tile outline and cancellation, both debug builds and 27 GL and editor scenarios.
+
+## 10. verify live blur through repeated undo and redo and record final measurements
+
+The new Android test paints three strokes across x=255/256 on an 800 × 96 canvas under a visible live blur. After each stroke and two rounds of undo and redo, it checks pixel equality against full recomposition and reuse of the distant tile. It runs with the actual StudioViewModel in an isolated project.
+
+- Re-ran 976 JVM tests with no failures or skips. Debug, test and release builds passed and apksigner verified the release APK. Debug lint reported no issues. All 901 translatable resources have a Russian counterpart.
+- Android 14 emulator with host graphics, 55 passed, no failures. One 4K export test was skipped because the encoder does not support that resolution.
+- The standalone desktop JVM 2048² blur case from step 2 took 64.63, 36.92 and 30.32 ms. Median time fell from 88.29 to 36.92 ms for this small local edit. The baseline uses the full refresh implementation from v0.7.0.
+- The isolated StrokeBench means in ms per batch are listed below. The faster of two runs after warm-up is sensitive to scheduling. CPU results are mixed, particularly the 20 px four-thread case.
+
+| Stroke | v0.7.0, 1 / 4 threads | Current, 1 / 4 threads |
+| --- | ---: | ---: |
+| 20 px round | 0.35 / 0.16 | 0.13 / 0.64 |
+| 300 px soft | 1.51 / 0.83 | 1.17 / 0.81 |
+| 500 px bitmap | 2.23 / 1.08 | 2.80 / 1.14 |
+| 200 px smudge | 1.14 / 0.97 | 1.16 / 0.94 |
+| 80 px watercolor | 2.32 / 1.24 | 2.16 / 1.13 |
+
+Three isolated runs of PenBrushQaTest.twoLevelWashKeepsPixelsAndMeasuresInputWork on Android 14 gave these medians of the per-run p95 callback times in milliseconds. Baseline numbers come from [the previous release checks](architecture-checks.md). The final pixel fingerprints matched both between modes and across builds.
+
+| Wash | v0.7.0 synchronous / two-level | Current synchronous / two-level |
+| --- | ---: | ---: |
+| 80 px | 13.36 / 0.60 | 12.35 / 0.67 |
+| 300 px | 14.24 / 0.50 | 16.74 / 0.49 |
+| 500 px | 13.71 / 0.55 | 13.72 / 0.49 |
+
+Two-level rendering was already enabled in v0.7.0. Run-to-run ranges overlap. These measurements do not establish an overall watercolor speedup or measure tablet input-to-display latency. A physical stylus and a 4K-capable encoder remain untested in this cycle.
