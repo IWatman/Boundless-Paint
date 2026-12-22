@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.Arrays
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class PenBrushQaTest {
@@ -103,6 +104,64 @@ class PenBrushQaTest {
                 " peakBatchMs=${runs.map { it.peakNs / 1e6 }}" +
                 " penUpMs=${runs.map { it.penUpNs / 1e6 }}",
         )
+    }
+
+    @Test
+    fun twoLevelWashKeepsPixelsAndMeasuresInputWork() {
+        val points = (0..40).map { InputPoint(270f + it * 16f, 375f, timeMs = it * 8L, isStylus = true) }
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            for (size in listOf(80f, 300f, 500f)) {
+                val brush = sizedBrush("watercolor.wet_wash", size)
+                val resources = library.resources(brush)
+                var expected: Int? = null
+                for (async in listOf(false, true)) {
+                    val doc = Document.create(1200, 800)
+                    val e = StrokeEngine(doc, StrokeTarget.Layer(doc.activeId!!), brush, resources,
+                        Rgba(0.1f, 0.3f, 0.8f), StrokeMode.PAINT, StrokeContext(threads = 4, seed = 7L),
+                        StrokeOptions(frameWatercolor = true))
+                    val pool = app.painter.render.StagingPool()
+                    if (async) e.enableWetWorker(executor, pool::obtainWet, pool::release)
+                    val staging = PreviewBuffers()
+                    val costs = LongArray(points.size)
+                    var frames = 0
+                    for ((i, p) in points.withIndex()) {
+                        val start = System.nanoTime()
+                        if (i == 0) e.begin(p) else e.add(listOf(p))
+                        if (i % 2 == 0) {
+                            if (async) {
+                                e.pollWetFrame(false, p.timeMs) { _, data -> pool.release(data); frames++ }
+                                val path = e.wetTrail(p.timeMs)
+                                assertTrue(path.isNotEmpty())
+                                assertEquals(p.x, path.last().x, 0f)
+                            } else staging.pack(e)
+                        }
+                        costs[i] = System.nanoTime() - start
+                        // Same target cadence in both runs. Do not charge pacing to the input callback.
+                        val remaining = 8_000_000L - costs[i]
+                        if (remaining > 0) TimeUnit.NANOSECONDS.sleep(remaining)
+                    }
+                    val ready = java.util.concurrent.CountDownLatch(1)
+                    val lift = System.nanoTime()
+                    if (async) e.closeWetInput { ready.countDown() }
+                    val up = if (async) (System.nanoTime() - lift) / 1e6 else null
+                    if (async) {
+                        assertTrue(ready.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                        assertTrue(frames > 0)
+                    }
+                    e.startDrying().run()
+                    e.publishDryStroke()
+                    val hash = fingerprint(doc.activeRaster!!.pixels)
+                    if (expected == null) expected = hash
+                    assertEquals(expected, hash)
+                    costs.sort()
+                    Log.i(TAG, "TwoLevel size=$size async=$async hash=$hash p95Ms=${costs[38] / 1e6}" +
+                        " inputMs=${costs.sum() / 1e6} queueLiftMs=$up tiles=$frames")
+                }
+            }
+        } finally {
+            executor.shutdown()
+        }
     }
 
     @Test

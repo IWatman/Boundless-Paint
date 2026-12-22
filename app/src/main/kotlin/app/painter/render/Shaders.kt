@@ -154,6 +154,10 @@ uniform float u_dryOpacity;
 uniform vec4 u_tip;
 uniform vec4 u_tipColor;
 uniform float u_tipRadius;
+uniform int u_trailCount;
+uniform vec4 u_trail[12];
+uniform vec4 u_trailColor[12];
+uniform vec2 u_trailShape[12]; // radius and remaining preview weight
 uniform int u_dryMode;
 uniform float u_dryStrength;
 uniform sampler2D u_clip;
@@ -227,6 +231,23 @@ void main() {
             // Never accumulate speculative opacity on top of the real pigment.
             if (alpha > b.a) b = vec4(u_tipColor.rgb * alpha, alpha);
         }
+        vec4 estimate = vec4(0.0);
+        float coverage = 0.0;
+        for (int i = 0; i < 12; ++i) {
+            if (i >= u_trailCount) break;
+            vec2 segment = u_trail[i].zw - u_trail[i].xy;
+            vec2 delta = gl_FragCoord.xy - u_trail[i].xy;
+            float t = clamp(dot(delta, segment) / max(dot(segment, segment), 0.0001), 0.0, 1.0);
+            float edge = length(delta - segment * t) / u_trailShape[i].x;
+            float w = u_trailShape[i].y * (1.0 - smoothstep(0.55, 1.0, edge));
+            float alpha = u_trailColor[i].a * u_previewOpacity;
+            // Blend one estimate into the actual pigment, even when the latter is darker.
+            if (w * alpha > coverage * estimate.a) {
+                estimate = vec4(u_trailColor[i].rgb * alpha, alpha);
+                coverage = w;
+            }
+        }
+        b = mix(b, estimate, coverage);
         if (u_preview == 2) l *= 1.0 - b.a;
         else l = paintStroke(l, b, u_strokeMode, u_strokeStrength);
     }

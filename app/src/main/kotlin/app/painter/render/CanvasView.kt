@@ -78,10 +78,39 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
+    fun enableWetWorker(engine: StrokeEngine, executor: java.util.concurrent.Executor) {
+        engine.enableWetWorker(executor, pool::obtainWet, pool::release)
+    }
+
     fun showWatercolor(engine: StrokeEngine, full: Boolean = false): Boolean {
         val id = previewLayerId ?: return false
         wetEngine = engine
         val uploads = ArrayList<TileUpload>()
+        if (engine.hasWetWorker) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val more = engine.pollWetFrame(full, now) { key, data ->
+                previewSent.add(key)
+                uploads.add(TileUpload(id, key.tx, key.ty, data))
+            }
+            if (engine.hasWetWorker) {
+                val trail = engine.wetTrail(now)
+                if (uploads.isNotEmpty() || trail.isNotEmpty() || lastTipVisible) {
+                    lastTipVisible = trail.isNotEmpty()
+                    renderer.postPreview(id, uploads, wet = true, trail = trail)
+                    requestRender()
+                }
+                return more || engine.needsWetAnimation
+            }
+            // closeWetInput packed the final deposits. A restored surface still needs all tiles.
+            if (!full) {
+                if (uploads.isNotEmpty() || lastTipVisible) {
+                    lastTipVisible = false
+                    renderer.postPreview(id, uploads, wet = true)
+                    requestRender()
+                }
+                return false
+            }
+        }
         val more = engine.snapshotWatercolor(full) { k ->
             previewSent.add(k)
             pool.obtainWet().also { uploads.add(TileUpload(id, k.tx, k.ty, it)) }

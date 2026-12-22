@@ -332,14 +332,34 @@ class StudioViewModel(
     // The next independent watercolor stroke may collect samples against the same target meanwhile.
     private var doc: Document = Document.create(1, 1)
         get() {
-            if (drying != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) publishDrying()
+            if ((drying != null || lifted != null) && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) publishDrying()
             return field
         }
 
     private class Drying(val document: Document, val engine: StrokeEngine)
     @Volatile private var drying: Drying? = null
+    @Volatile private var lifted: Drying? = null
+
+    // A dependent edit can force this hand-off. Normally the last packed frame is ready already.
+    private fun startLiftedDrying() {
+        val job = lifted ?: return
+        lifted = null
+        try {
+            val task = job.engine.startDrying { canvas?.showWatercolor(job.engine) }
+            canvas?.freezePreview()
+            drying = job
+            Dispatchers.Default.asExecutor().execute {
+                task.run()
+                viewModelScope.launch { if (drying === job) publishDrying() }
+            }
+        } catch (_: OutOfMemoryError) {
+            failStroke(job.engine)
+            _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+        }
+    }
 
     private fun publishDrying() {
+        startLiftedDrying()
         val job = drying ?: return
         drying = null
         val patch = try {
@@ -620,6 +640,8 @@ class StudioViewModel(
     }
 
     private fun setDocument(d: Document, onDisk: Boolean) {
+        if (stroke != null) onStrokeCancel()
+        publishDrying()
         finishShape(commit = false)
         finishTransform(apply = false)
         finishGradient(apply = false)
@@ -743,6 +765,7 @@ class StudioViewModel(
 
     fun detachCanvas(view: CanvasView) {
         if (canvas === view) {
+            startLiftedDrying()
             view.cancelInput()
             if (stroke != null) onStrokeCancel()
             view.inputListener = null
@@ -755,6 +778,7 @@ class StudioViewModel(
 
     override fun onStrokeBegin(p: InputPoint, deviceDescriptor: String, penEraser: Boolean) {
         if (videoExportBusy) return
+        startLiftedDrying()
         pendingVectorStroke = null
         // Painting while frames cycle would change target mid-stroke: stop on the frame that is on screen.
         if (_state.value.animation?.playing == true) setAnimationPlaying(false)
@@ -837,6 +861,9 @@ class StudioViewModel(
         } else {
             null
         }
+        if (engine.frameWatercolor && pendingVectorStroke == null && doc.selection.coverageOrNull() == null) {
+            canvas?.enableWetWorker(engine, Dispatchers.Default.asExecutor())
+        }
         engine.begin(p)
         if (layer == null) return // no live mask preview yet: the canvas refreshes when the stroke ends
         if (engine.directToLayer) {
@@ -848,7 +875,10 @@ class StudioViewModel(
                 // Wet edges and adhesion (§1.7) are per pixel: upload the processed preview, not the raw buffer.
                 if (engine.previewNeedsProcessing) engine::previewTile else null,
             )
-            if (engine.frameWatercolor) scheduleStrokeFrame() else canvas?.invalidateStroke(engine.takeDirty())
+            if (engine.frameWatercolor) {
+                // Submit the first contact immediately. Further updates are paced by display frames.
+                if (!engine.hasWetWorker || canvas?.showWatercolor(engine) == true) scheduleStrokeFrame()
+            } else canvas?.invalidateStroke(engine.takeDirty())
         }
     }
 
@@ -959,16 +989,19 @@ class StudioViewModel(
         val layerId = document.activeId ?: return
         val commit = try {
             if (engine.frameWatercolor && pending == null && !strokeOnMask) {
-                val task = engine.startDrying { canvas?.showWatercolor(engine) }
-                canvas?.freezePreview()
                 val job = Drying(document, engine)
-                drying = job
                 strokeTiming = null
-                Dispatchers.Default.asExecutor().execute {
-                    task.run()
-                    viewModelScope.launch { if (drying === job) publishDrying() }
-                }
                 _state.update { it.copy(canUndo = true, canRedo = false) }
+                if (engine.hasWetWorker) {
+                    canvas?.showWatercolor(engine)
+                    lifted = job
+                    engine.closeWetInput {
+                        viewModelScope.launch { if (lifted === job) startLiftedDrying() }
+                    }
+                } else {
+                    lifted = job
+                    startLiftedDrying()
+                }
                 saveInputSettingsAfterStroke()
                 rememberColor(_state.value.color)
                 return
@@ -1049,6 +1082,7 @@ class StudioViewModel(
      * letting the OutOfMemoryError take the main thread down (which the system reports as an ANR).
      */
     private fun failStroke(engine: StrokeEngine) {
+        if (lifted?.engine === engine) lifted = null
         stroke = null
         discardStrokePoints()
         pendingVectorStroke = null

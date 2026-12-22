@@ -243,6 +243,52 @@ class StudioRegressionTest {
     }
 
     @Test
+    fun attachedWatercolorHandlesImmediateUndoAndSave() {
+        runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
+        var id = ""
+        androidx.test.core.app.ActivityScenario.launch(app.painter.MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val view = app.painter.render.CanvasView(activity)
+                activity.setContentView(view)
+                vm.attachCanvas(view)
+                vm.selectBrush("watercolor.wet_wash")
+                vm.setBrushSize(12f)
+                id = document().id
+                fun stroke(y: Float) {
+                    vm.onStrokeBegin(InputPoint(10f, y, isStylus = true))
+                    val engine = StudioViewModel::class.java.getDeclaredField("stroke").run {
+                        isAccessible = true
+                        get(vm) as app.painter.core.stroke.StrokeEngine
+                    }
+                    assertTrue(engine.hasWetWorker)
+                    vm.onStrokeMove((1..10).map { InputPoint(10f + 4f * it, y, timeMs = it * 8L, isStylus = true) })
+                    vm.onStrokeEnd()
+                }
+                stroke(12f)
+                stroke(52f)
+                vm.undo()
+                val out = FloatArray(4)
+                val pixels = document().activeRaster!!.pixels
+                pixels.getPixel(30, 12, out)
+                assertTrue(out[3] > 0f)
+                pixels.getPixel(30, 52, out)
+                assertEquals(0f, out[3], 0f)
+                vm.redo()
+                stroke(32f)
+                vm.save()
+                vm.detachCanvas(view)
+            }
+        }
+        awaitSave()
+        val loaded = ProjectIO.load(File(root, "files/projects/$id"))
+        val pixel = FloatArray(4)
+        for (y in listOf(12, 32, 52)) {
+            loaded.activeRaster!!.pixels.getPixel(30, y, pixel)
+            assertTrue("lost stroke at $y", pixel[3] > 0f)
+        }
+    }
+
+    @Test
     fun immediateUndoAndSaveDuringWatercolorDrying() {
         runBlocking { withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } } }
         var id = ""

@@ -362,6 +362,52 @@ class StrokeEngine(
     private var lastWatercolorPaintMs = -1L
     private var stylus = false
 
+    private var pipeline: WetPipeline? = null
+
+    /** Opt in before begin(). Only the simulation and packing run off the input thread. */
+    fun enableWetWorker(
+        executor: java.util.concurrent.Executor,
+        obtain: () -> ShortArray,
+        recycle: (ShortArray) -> Unit,
+    ) {
+        check(frameWatercolor && !active && pipeline == null)
+        pipeline = WetPipeline(checkNotNull(watercolor), scheduler, executor, obtain, recycle)
+    }
+
+    val hasWetWorker get() = pipeline != null
+    val needsWetAnimation get() = tipNeedsRefresh || pipeline?.fading == true
+
+    /** Finalize calibration and the path on the owner thread. The UI can keep displaying the
+     * trail until the last deposits have been processed. The callback may run on any thread. */
+    fun closeWetInput(ready: () -> Unit) {
+        check(active && pipeline != null)
+        finishInput()
+        inputClosed = true
+        val worker = pipeline
+        if (worker == null) ready() else worker.closeInput(ready)
+    }
+
+    fun pollWetFrame(full: Boolean, now: Long, upload: (TileKey, ShortArray) -> Unit): Boolean {
+        val worker = checkNotNull(pipeline)
+        if (active) return worker.poll(full, now, upload)
+        pipeline = null
+        worker.finish(upload)
+        return false
+    }
+
+    fun wetTrail(now: Long): List<WetTip> {
+        val worker = pipeline ?: return emptyList()
+        val path = worker.visible(now)
+        val predicted = takeWetTip()
+        return if (tipNeedsRefresh && predicted != null) path.dropLast(1) + predicted else path
+    }
+
+    private fun joinWetWorker() {
+        val worker = pipeline ?: return
+        pipeline = null
+        worker.finish()
+    }
+
     /** Starts the stroke at [p]. */
     fun begin(p: InputPoint) {
         if (inert) return
@@ -380,7 +426,7 @@ class StrokeEngine(
 
     private fun updateTip(point: InputPoint, prediction: InputPoint? = null) {
         tip = null
-        if (!point.x.isFinite() || !point.y.isFinite() || !frameWatercolor || !point.isStylus || options.clip != null || stages.isNotEmpty() ||
+        if (!point.x.isFinite() || !point.y.isFinite() || !frameWatercolor || (!point.isStylus && pipeline == null) || options.clip != null || stages.isNotEmpty() ||
             options.copies.transforms.isNotEmpty() || params.head.source != HeadSource.ROUND ||
             params.smoothing > 20f || params.smoothingSpeed > 0f || params.taperStart > 0f
         ) return
@@ -406,7 +452,9 @@ class StrokeEngine(
             }
         }
         val start = if (kotlin.math.hypot(point.x - prev.x, point.y - prev.y) > 2f * radius + 64f) point else prev
-        tip = WetTip(start.x, start.y, x, y, radius.coerceAtMost(512f), color.copy(a = amount.coerceIn(0f, 1f)))
+        val real = WetTip(start.x, start.y, point.x, point.y, radius.coerceAtMost(512f), color.copy(a = amount.coerceIn(0f, 1f)))
+        pipeline?.feedback(real)
+        tip = if (x == point.x && y == point.y) real else real.copy(x = x, y = y)
     }
 
     /** At most one frame of speculation. Stationary feedback falls back to the real endpoint. */
@@ -427,6 +475,7 @@ class StrokeEngine(
     fun paintWatercolorFrame(): Boolean {
         val wet = watercolor ?: return false
         if (!active || !frameWatercolor) return false
+        check(pipeline == null)
         wet.write(access, frame = true)
         return wet.pendingPreview
     }
@@ -436,6 +485,7 @@ class StrokeEngine(
     fun snapshotWatercolor(full: Boolean, tile: (TileKey) -> ShortArray): Boolean {
         val wet = watercolor ?: return false
         if (drying != null || !frameWatercolor) return false
+        check(pipeline == null)
         val keys = if (full) wet.allKeys() else wet.frameKeys()
         if (scheduler.threads == 1 || keys.size < 3) {
             for (key in keys) wet.pack(key, tile(key))
@@ -465,6 +515,7 @@ class StrokeEngine(
     fun end(): StrokeCommit? {
         if (!active) return null
         finishInput()
+        joinWetWorker()
         watercolor?.let { it.dry(); it.write(access) }
         return publish()
     }
@@ -472,9 +523,11 @@ class StrokeEngine(
     /** Caller owns the document. Only the private water grid and stroke buffer may run on a worker.
      * Stop reading [buffer] before starting this task. Join it before publishing or cancelling. */
     fun startDrying(beforeDry: () -> Unit = {}): java.util.concurrent.FutureTask<Unit> {
-        check(frameWatercolor && active && layer != null)
-        finishInput()
+        check(frameWatercolor && (active || inputClosed) && layer != null && drying == null)
+        if (active) finishInput()
+        inputClosed = false
         beforeDry()
+        joinWetWorker()
         val wet = checkNotNull(watercolor)
         // The studio serializes edits at publication. LayerWorkingSet reads shared original tiles
         // but replaces them only in this private index. Neither the live grid nor history is mutated.
@@ -515,6 +568,8 @@ class StrokeEngine(
         for (key in patch.after.keys) live.put(key, grid.get(key))
         return StrokeCommit.Pixels(patch)
     }
+
+    private var inputClosed = false
 
     private fun finishInput() {
         active = false
@@ -570,6 +625,8 @@ class StrokeEngine(
     /** Aborts the stroke without changing the target. */
     fun cancel() {
         check(drying == null)
+        pipeline?.cancel()
+        pipeline = null
         loadAccess?.releaseAll()
         for (s in stages) s.cancel()
         working?.rollback()
@@ -577,6 +634,7 @@ class StrokeEngine(
         bufferAccess.releaseAll()
         recorded.clear()
         active = false
+        inputClosed = false
     }
 
     /** Returns and clears the keys of tiles changed since the previous call. */
@@ -687,6 +745,7 @@ class StrokeEngine(
     )
 
     private fun rerender() {
+        joinWetWorker()
         filled = false
         smudge?.reset()
         paintKernel?.reset()
@@ -751,8 +810,14 @@ class StrokeEngine(
         val wc = watercolor
         if (wc != null) {
             // Watercolor (§1.9): the dabs wet the grid; the grid runs on the input clock and its pigment is the buffer.
-            wc.deposit(out)
-            if (simTimeMs >= 0 && inputTimeMs > simTimeMs) wc.advance(inputTimeMs - simTimeMs)
+            val elapsed = if (simTimeMs >= 0 && inputTimeMs > simTimeMs) inputTimeMs - simTimeMs else 0L
+            val worker = pipeline
+            if (worker != null) {
+                worker.deposit(out, elapsed)
+            } else {
+                wc.deposit(out)
+                if (elapsed > 0) wc.advance(elapsed)
+            }
             if (inputTimeMs >= 0) simTimeMs = inputTimeMs
             // A pen reports up to 120-240 points/s; copying a whole tile of pigment for every point is the
             // expensive part. The simulation still advances on every event, the preview repaints at ~30 Hz.
@@ -1178,4 +1243,7 @@ class StrokeEngine(
 }
 
 /** Document-space transient tip. Never part of the stored paint or replay. */
-data class WetTip(val fromX: Float, val fromY: Float, val x: Float, val y: Float, val radius: Float, val color: Rgba)
+data class WetTip(
+    val fromX: Float, val fromY: Float, val x: Float, val y: Float,
+    val radius: Float, val color: Rgba, val weight: Float = 1f,
+)

@@ -62,6 +62,8 @@ class BlendParityTest {
             val fbo = gl.framebuffer(gl.texture(fmt))
             val prog = gl.link(Shaders.QUAD_VS, Shaders.BLEND_FS)
             GL.glUseProgram(prog)
+            GL.glUniform1i(uniform(prog, "u_trailCount"), 0)
+            GL.glUniform1f(uniform(prog, "u_tipRadius"), 0f)
             GL.glUniform1i(uniform(prog, "u_buf"), 2)
             GL.glUniform1i(uniform(prog, "u_preview"), Shaders.PREVIEW_WET)
             for (name in listOf("u_maskDefault", "u_maskDensity", "u_opacity", "u_previewOpacity")) {
@@ -99,6 +101,116 @@ class BlendParityTest {
             org.junit.Assert.assertEquals(0f, gl.readPixel(fbo, 24, 15)[3], 0.001f)
         }
         e.cancel()
+    }
+
+    @Test
+    fun watercolorTrailMatchesCpuWhenSegmentsOverlapFadeAndReset() {
+        GlHarness().use { gl ->
+            val format = gl.renderTargetFormat()
+            val blank = gl.texture(format, gl.fill(FloatArray(4)))
+            // Premultiplied green pigment stands in for an already computed preview snapshot.
+            val pigment = floatArrayOf(0.03f, 0.18f, 0.06f, 0.24f)
+            val buffer = gl.texture(format, gl.fill(pigment))
+            val fbo = gl.framebuffer(gl.texture(format))
+            val prog = gl.link(Shaders.QUAD_VS, Shaders.BLEND_FS)
+            GL.glUseProgram(prog)
+            fun location(name: String): Int = uniform(prog, name).also {
+                check(it >= 0) { "Missing trail uniform $name" }
+            }
+            for ((unit, name) in listOf("u_dst", "u_src", "u_buf", "u_dryBuf", "u_clip", "u_mask", "u_clipMask").withIndex()) {
+                GL.glUniform1i(location(name), unit)
+                bindSampler(unit, if (name == "u_buf") buffer else blank)
+            }
+            for (name in listOf("u_maskDefault", "u_maskDensity", "u_opacity", "u_clipMaskDefault", "u_clipMaskDensity")) {
+                GL.glUniform1f(location(name), 1f)
+            }
+            val previewOpacity = 0.8f
+            GL.glUniform1f(location("u_previewOpacity"), previewOpacity)
+            GL.glUniform1i(location("u_preview"), Shaders.PREVIEW_PAINT)
+            GL.glUniform1i(location("u_mode"), BlendMode.NORMAL.shaderIndex)
+            GL.glUniform1i(location("u_strokeMode"), BlendMode.NORMAL.shaderIndex)
+            GL.glUniform1i(location("u_alphaLock"), 0)
+            GL.glUniform1i(location("u_useClip"), 0)
+            GL.glUniform1i(location("u_useMask"), 0)
+            GL.glUniform1i(location("u_useClipMask"), 0)
+            GL.glUniform1i(location("u_gamma"), 0)
+            GL.glUniform1f(location("u_dryOpacity"), 0f)
+            GL.glUniform1f(location("u_strokeStrength"), 0f)
+            GL.glUniform1f(location("u_tipRadius"), 0f)
+            val segments = List(12) { index ->
+                when (index) {
+                    0 -> WetTip(12f, 20f, 40f, 20f, 5f, Rgba(1f, 0f, 0f, 0.6f))
+                    1 -> WetTip(25f, 8f, 25f, 38f, 6f, Rgba(0f, 0f, 1f, 0.8f))
+                    11 -> WetTip(50f, 50f, 60f, 50f, 3f, Rgba(1f, 1f, 0f, 0.7f))
+                    else -> WetTip(1000f, 1000f, 1010f, 1010f, 2f, Rgba(1f, 0f, 1f, 1f))
+                }
+            }
+            val coords = FloatArray(segments.size * 4)
+            val shapes = FloatArray(segments.size * 2)
+            val colors = FloatArray(segments.size * 4)
+            segments.forEachIndexed { index, tip ->
+                floatArrayOf(tip.fromX, tip.fromY, tip.x, tip.y).copyInto(coords, index * 4)
+                shapes[index * 2] = tip.radius
+            }
+            GL.glUniform4fv(location("u_trail[0]"), segments.size, coords, 0)
+            fun uploadFade(fade: Float) {
+                segments.forEachIndexed { index, tip ->
+                    floatArrayOf(tip.color.r, tip.color.g, tip.color.b, tip.color.a).copyInto(colors, index * 4)
+                    shapes[index * 2 + 1] = fade
+                }
+                GL.glUniform2fv(location("u_trailShape[0]"), segments.size, shapes, 0)
+                GL.glUniform4fv(location("u_trailColor[0]"), segments.size, colors, 0)
+            }
+            // Pixel centers include both caps, the crossing, a feathered edge and segment 12.
+            val samples = listOf(4 to 4, 10 to 20, 12 to 16, 20 to 20, 25 to 20, 25 to 8,
+                30 to 20, 40 to 20, 25 to 38, 29 to 24, 50 to 50, 59 to 50, 55 to 52, 62 to 54)
+            fun reference(x: Int, y: Int, fade: Float, active: Boolean): FloatArray {
+                val result = FloatArray(4) { pigment[it] * previewOpacity }
+                if (!active) return result
+                var strongest = 0f
+                for (tip in segments) {
+                    val dx = (tip.x - tip.fromX).toDouble()
+                    val dy = (tip.y - tip.fromY).toDouble()
+                    val px = x + 0.5 - tip.fromX
+                    val py = y + 0.5 - tip.fromY
+                    val along = ((px * dx + py * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+                    val distance = kotlin.math.hypot(px - along * dx, py - along * dy)
+                    val feather = ((distance / tip.radius - 0.55) / 0.45).coerceIn(0.0, 1.0)
+                    val coverage = 1.0 - feather * feather * (3.0 - 2.0 * feather)
+                    val alpha = (tip.color.a * fade * previewOpacity * coverage).toFloat()
+                    if (alpha > strongest) {
+                        strongest = alpha
+                        val base = (1f - fade * coverage.toFloat()) * previewOpacity
+                        result[0] = tip.color.r * alpha + pigment[0] * base
+                        result[1] = tip.color.g * alpha + pigment[1] * base
+                        result[2] = tip.color.b * alpha + pigment[2] * base
+                        result[3] = alpha + pigment[3] * base
+                    }
+                }
+                return result
+            }
+            fun compare(fade: Float, active: Boolean) {
+                gl.draw(prog, fbo)
+                gl.checkGl("trail fade=$fade active=$active")
+                for ((x, y) in samples) {
+                    org.junit.Assert.assertArrayEquals("trail ($x,$y) fade=$fade active=$active",
+                        reference(x, y, fade, active), gl.readPixel(fbo, x, y), 0.001f)
+                }
+            }
+            GL.glUniform1i(location("u_trailCount"), segments.size)
+            for (fade in listOf(1f, 0.5f, 0f)) {
+                uploadFade(fade)
+                compare(fade, active = true)
+            }
+            // Reset the count while leaving nonzero array contents, as the renderer does on removal.
+            uploadFade(1f)
+            GL.glUniform1i(location("u_trailCount"), 0)
+            compare(1f, active = false)
+            GL.glUniform1i(location("u_trailCount"), segments.size)
+            compare(1f, active = true)
+            GL.glUniform1i(location("u_trailCount"), 0)
+            compare(1f, active = false)
+        }
     }
 
     @Test
@@ -171,6 +283,8 @@ class BlendParityTest {
             val fbo = gl.framebuffer(outTex)
             val prog = gl.link(Shaders.QUAD_VS, Shaders.BLEND_FS)
             GL.glUseProgram(prog)
+            GL.glUniform1i(uniform(prog, "u_trailCount"), 0)
+            GL.glUniform1f(uniform(prog, "u_tipRadius"), 0f)
             // Exactly the state CanvasRenderer.blendPass sets for a layer without preview, clip or mask.
             val uMode = uniform(prog, "u_mode")
             val uOpacity = uniform(prog, "u_opacity")

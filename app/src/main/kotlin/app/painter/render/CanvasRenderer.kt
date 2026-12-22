@@ -140,27 +140,69 @@ internal class CanvasRenderer(
     private var previewOpacity = 1f
     private var previewStrokeMode = 0
     private var previewStrokeStrength = 0f
-    private var uTip = 0
     private var uTipRadius = 0
-    private var uTipColor = 0
-    private var tip: WetTip? = null
+    private var uTrailCount = 0
+    private var uTrail = 0
+    private var uTrailShape = 0
+    private var uTrailColor = 0
+    private var tips: List<WetTip> = emptyList()
     private val tipTiles = HashSet<Int>()
+    // One bit per segment. The fragment shader only receives segments touching its tile.
+    private val tipMasks = HashMap<Int, Int>()
+    private val trailCoords = FloatArray(MAX_WET_TIPS * 4)
+    private val trailColors = FloatArray(MAX_WET_TIPS * 4)
+    private val trailShapes = FloatArray(MAX_WET_TIPS * 2)
 
-    fun moveTip(value: WetTip?) {
-        if (value == tip) return
+    fun moveTip(value: WetTip?) = moveTips(if (value == null) emptyList() else listOf(value))
+
+    private fun moveTips(values: List<WetTip>) {
+        if (values == tips) return
         for (i in tipTiles) markDirtyIndex(i)
         tipTiles.clear()
-        tip = value
-        if (value == null) return
-        val x0 = floor((minOf(value.fromX, value.x) - value.radius) / Tile.SIZE).toInt()
-        val y0 = floor((minOf(value.fromY, value.y) - value.radius) / Tile.SIZE).toInt()
-        val x1 = floor((maxOf(value.fromX, value.x) + value.radius) / Tile.SIZE).toInt()
-        val y1 = floor((maxOf(value.fromY, value.y) + value.radius) / Tile.SIZE).toInt()
-        for (y in maxOf(0, y0)..minOf(y1, tilesY - 1)) for (x in maxOf(0, x0)..minOf(x1, tilesX - 1)) {
-            val i = y * tilesX + x
-            tipTiles.add(i)
-            markDirtyIndex(i)
+        tipMasks.clear()
+        tips = values
+        for ((index, value) in values.withIndex()) {
+            if (!value.fromX.isFinite() || !value.fromY.isFinite() || !value.x.isFinite() ||
+                !value.y.isFinite() || !value.radius.isFinite() || value.radius <= 0f ||
+                !value.color.a.isFinite() || value.color.a <= 0f
+            ) continue
+            val x0 = floor((minOf(value.fromX, value.x) - value.radius) / Tile.SIZE).toInt()
+            val y0 = floor((minOf(value.fromY, value.y) - value.radius) / Tile.SIZE).toInt()
+            val x1 = floor((maxOf(value.fromX, value.x) + value.radius) / Tile.SIZE).toInt()
+            val y1 = floor((maxOf(value.fromY, value.y) + value.radius) / Tile.SIZE).toInt()
+            for (y in maxOf(0, y0)..minOf(y1, tilesY - 1)) for (x in maxOf(0, x0)..minOf(x1, tilesX - 1)) {
+                if (!tipTouchesTile(value, x, y)) continue
+                val i = y * tilesX + x
+                tipTiles.add(i)
+                tipMasks[i] = (tipMasks[i] ?: 0) or (1 shl index)
+                markDirtyIndex(i)
+            }
         }
+    }
+
+    /** Conservative capsule intersection, rejecting tiles far from a diagonal segment. */
+    private fun tipTouchesTile(tip: WetTip, tx: Int, ty: Int): Boolean {
+        var first = 0f
+        var last = 1f
+        val minX = tx * Tile.SIZE - tip.radius
+        val maxX = (tx + 1) * Tile.SIZE + tip.radius
+        val dx = tip.x - tip.fromX
+        if (dx == 0f) {
+            if (tip.fromX < minX || tip.fromX > maxX) return false
+        } else {
+            val a = (minX - tip.fromX) / dx
+            val b = (maxX - tip.fromX) / dx
+            first = maxOf(first, minOf(a, b))
+            last = minOf(last, maxOf(a, b))
+            if (first > last) return false
+        }
+        val minY = ty * Tile.SIZE - tip.radius
+        val maxY = (ty + 1) * Tile.SIZE + tip.radius
+        val dy = tip.y - tip.fromY
+        if (dy == 0f) return tip.fromY >= minY && tip.fromY <= maxY
+        val a = (minY - tip.fromY) / dy
+        val b = (maxY - tip.fromY) / dy
+        return maxOf(first, minOf(a, b)) <= minOf(last, maxOf(a, b))
     }
 
     private var previewWet = false
@@ -207,7 +249,7 @@ internal class CanvasRenderer(
     // undo, document change) always separates two independent batches.
     private class PreviewFrame(val layer: String, val wet: Boolean) : (CanvasRenderer) -> Unit {
         val tiles = LinkedHashMap<Long, TileUpload>()
-        var tip: WetTip? = null
+        var trail: List<WetTip> = emptyList()
 
         override fun invoke(renderer: CanvasRenderer) {
             if (wet && tiles.isNotEmpty()) renderer.previewWet = true
@@ -215,11 +257,17 @@ internal class CanvasRenderer(
                 renderer.uploadTile(renderer.previewTex, upload)
                 renderer.markDirty(key)
             }
-            if (wet) renderer.moveTip(tip)
+            if (wet) renderer.moveTips(trail)
         }
     }
 
-    fun postPreview(layer: String, uploads: List<TileUpload>, wet: Boolean = false, tip: WetTip? = null) {
+    fun postPreview(
+        layer: String,
+        uploads: List<TileUpload>,
+        wet: Boolean = false,
+        tip: WetTip? = null,
+        trail: List<WetTip> = emptyList(),
+    ) {
         synchronized(opsLock) {
             val tail = ops.lastOrNull() as? PreviewFrame
             val frame = if (tail != null && tail.layer == layer && tail.wet == wet) tail else {
@@ -229,7 +277,9 @@ internal class CanvasRenderer(
                 val key = TileKey(upload.tx, upload.ty).packed
                 frame.tiles.put(key, upload)?.data?.let(pool::release)
             }
-            frame.tip = tip
+            // Capture an immutable snapshot before returning to the input thread.
+            frame.trail = if (trail.isNotEmpty()) trail.takeLast(MAX_WET_TIPS)
+                else if (tip != null) listOf(tip) else emptyList()
         }
     }
 
@@ -256,8 +306,9 @@ internal class CanvasRenderer(
         overviewValid = false
         overviewFull = true
         overviewTiles.clear()
-        tip = null
+        tips = emptyList()
         tipTiles.clear()
+        tipMasks.clear()
         previewTex.fill(0)
         dryingTex = IntArray(0)
         dryingLayer = null
@@ -909,14 +960,35 @@ internal class CanvasRenderer(
         GL.glUniform1f(uDry, if (dry != 0) dryingOpacity else 0f)
         GL.glUniform1i(uDryMode, dryingMode)
         GL.glUniform1f(uDryStrength, dryingStrength)
-        val t = if (tipIndex >= 0) tip else null
-        GL.glUniform1f(uTipRadius, t?.radius ?: 0f)
-        if (t != null) {
+        // Keep the single-tip uniforms available for callers that render the shader directly.
+        GL.glUniform1f(uTipRadius, 0f)
+        var count = 0
+        var bits = if (tipIndex >= 0) tipMasks[tipIndex] ?: 0 else 0
+        if (bits != 0) {
             val ox = (tipIndex % tilesX) * Tile.SIZE
             val oy = (tipIndex / tilesX) * Tile.SIZE
-            GL.glUniform4f(uTip, t.fromX - ox, t.fromY - oy, t.x - ox, t.y - oy)
-            GL.glUniform4f(uTipColor, t.color.r, t.color.g, t.color.b, t.color.a)
+            while (bits != 0) {
+                val index = Integer.numberOfTrailingZeros(bits)
+                bits = bits and (bits - 1)
+                val t = tips[index]
+                val offset = count * 4
+                trailCoords[offset] = t.fromX - ox
+                trailCoords[offset + 1] = t.fromY - oy
+                trailCoords[offset + 2] = t.x - ox
+                trailCoords[offset + 3] = t.y - oy
+                trailColors[offset] = t.color.r
+                trailColors[offset + 1] = t.color.g
+                trailColors[offset + 2] = t.color.b
+                trailColors[offset + 3] = t.color.a
+                trailShapes[count * 2] = t.radius
+                trailShapes[count * 2 + 1] = t.weight
+                count++
+            }
+            GL.glUniform4fv(uTrail, count, trailCoords, 0)
+            GL.glUniform4fv(uTrailColor, count, trailColors, 0)
+            GL.glUniform2fv(uTrailShape, count, trailShapes, 0)
         }
+        GL.glUniform1i(uTrailCount, count)
         GL.glUniform1i(uPreview, preview)
         GL.glUniform1f(uPreviewOpacity, previewOpacity)
         GL.glUniform1i(uStrokeMode, previewStrokeMode)
@@ -1000,9 +1072,11 @@ internal class CanvasRenderer(
         GL.glUniform1i(uSrc, 1)
         GL.glUniform1i(uBuf, 2)
         GL.glUniform1i(GL.glGetUniformLocation(blendProg, "u_dryBuf"), 6)
-        uTip = GL.glGetUniformLocation(blendProg, "u_tip")
         uTipRadius = GL.glGetUniformLocation(blendProg, "u_tipRadius")
-        uTipColor = GL.glGetUniformLocation(blendProg, "u_tipColor")
+        uTrailCount = GL.glGetUniformLocation(blendProg, "u_trailCount")
+        uTrail = GL.glGetUniformLocation(blendProg, "u_trail[0]")
+        uTrailColor = GL.glGetUniformLocation(blendProg, "u_trailColor[0]")
+        uTrailShape = GL.glGetUniformLocation(blendProg, "u_trailShape[0]")
         uDry = GL.glGetUniformLocation(blendProg, "u_dryOpacity")
         uDryMode = GL.glGetUniformLocation(blendProg, "u_dryMode")
         uDryStrength = GL.glGetUniformLocation(blendProg, "u_dryStrength")
@@ -1165,6 +1239,8 @@ internal class CanvasRenderer(
 
     companion object {
         private const val TAG = "CanvasRenderer"
+        /** Must match the bounded uniform arrays in Shaders.BLEND_FS. */
+        private const val MAX_WET_TIPS = 12
         /** Backdrop around the canvas: #2B2B2B (dark) and #D0D0D0 (light), spec/tools/m0-m1-tools.md T1. */
         private const val BG_DARK = 0x2B / 255f
         private const val BG_LIGHT = 0xD0 / 255f
