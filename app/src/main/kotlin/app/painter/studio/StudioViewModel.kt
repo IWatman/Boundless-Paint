@@ -334,9 +334,15 @@ class StudioViewModel(
                 viewModelScope.launch { if (drying === job) publishDrying() }
             }
         } catch (_: OutOfMemoryError) {
-            job.published.complete(Unit)
+            // Dispatch itself can fail after installing the job. A waiter may resume
+            // immediately on Main, so detach the failed job before notifying it.
+            if (drying === job) {
+                drying = null
+                canvas?.publishDryPreview(null)
+            }
             failStroke(job.engine)
             _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+            job.published.complete(Unit)
         }
     }
 
@@ -1082,10 +1088,8 @@ class StudioViewModel(
      * letting the OutOfMemoryError take the main thread down (which the system reports as an ANR).
      */
     private fun failStroke(engine: StrokeEngine) {
-        if (lifted?.engine === engine) {
-            lifted?.published?.complete(Unit)
-            lifted = null
-        }
+        val failed = lifted?.takeIf { it.engine === engine }
+        if (failed != null) lifted = null
         stroke = null
         discardStrokePoints()
         pendingVectorStroke = null
@@ -1101,6 +1105,7 @@ class StudioViewModel(
             uiString(R.string.stroke_out_of_memory),
             android.widget.Toast.LENGTH_LONG,
         ).show()
+        failed?.published?.complete(Unit)
     }
 
     override fun onStrokeCancel() {

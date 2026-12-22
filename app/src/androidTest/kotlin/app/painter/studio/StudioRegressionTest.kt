@@ -1,6 +1,10 @@
 package app.painter.studio
 
 import android.app.Application
+import app.painter.render.CanvasView
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.os.SystemClock
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.lifecycle.ViewModelStore
@@ -216,6 +220,85 @@ class StudioRegressionTest {
         assertEquals(127, loaded.selection.mask.byteAt(0, 0))
         assertTrue(loaded.selection.active)
         assertEquals(filter.params, (loaded.findNode(filter.id) as FilterLayer).params)
+    }
+
+    @Test
+    fun navigationChangesOnlyViewportAndEditedDocumentStillSaves() = runBlocking {
+        withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } }
+        val directory = File(root, "files/projects").listFiles().orEmpty()
+            .single { File(it, "manifest.json").isFile }
+        val original = ProjectIO.load(directory)
+        androidx.test.core.app.ActivityScenario.launch(app.painter.MainActivity::class.java).use { scenario ->
+            lateinit var view: CanvasView
+            scenario.onActivity { activity ->
+                view = CanvasView(activity)
+                activity.setContentView(view)
+                vm.attachCanvas(view)
+                view.stylusSettings = StylusSettings()
+                view.doubleTapFits = false
+            }
+            instrumentation.waitForIdleSync()
+            try {
+                withContext(Dispatchers.Main) {
+                    assertTrue("Test canvas must be laid out", view.width > 0 && view.height > 0)
+                    view.fitToScreen()
+                    yield() // Let the StateFlow collector consume the transform without a timer.
+                    val editor = vm.state.value
+                    val before = vm.viewport.value
+                    val time = SystemClock.uptimeMillis()
+                    fun send(action: Int, elapsed: Long, tool: Int, x: Float, y: Float) {
+                        val props = MotionEvent.PointerProperties().apply {
+                            id = 0
+                            toolType = tool
+                        }
+                        val coords = MotionEvent.PointerCoords().apply {
+                            this.x = x
+                            this.y = y
+                            pressure = 1f
+                        }
+                        val source = if (tool == MotionEvent.TOOL_TYPE_FINGER)
+                            InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS
+                        val event = MotionEvent.obtain(time, time + elapsed, action, 1,
+                            arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, source, 0)
+                        try {
+                            view.onTouchEvent(event)
+                        } finally {
+                            event.recycle()
+                        }
+                    }
+                    val stylus = MotionEvent.TOOL_TYPE_STYLUS
+                    val finger = MotionEvent.TOOL_TYPE_FINGER
+                    // Hover establishes the supported one-finger navigation mode without painting.
+                    send(MotionEvent.ACTION_HOVER_ENTER, 0L, stylus, 100f, 100f)
+                    send(MotionEvent.ACTION_HOVER_EXIT, 10L, stylus, 100f, 100f)
+                    send(MotionEvent.ACTION_DOWN, 500L, finger, 100f, 100f)
+                    send(MotionEvent.ACTION_MOVE, 520L, finger, 170f, 140f)
+                    send(MotionEvent.ACTION_UP, 540L, finger, 170f, 140f)
+                    yield()
+                    val panned = vm.viewport.value
+                    assertEquals(before.tx + 70f, panned.tx, 0.01f)
+                    assertEquals(before.ty + 40f, panned.ty, 0.01f)
+                    assertEquals(before.zoom, panned.zoom, 0f)
+                    assertSame("Navigation must not copy the full editor state", editor, vm.state.value)
+                    assertEquals(original.name, vm.documentName)
+                    view.fitToScreen()
+                    yield()
+                    assertEquals(before, vm.viewport.value)
+                    assertSame("Fitting must update only viewport", editor, vm.state.value)
+                    // A public document transition waits for the edit to be persisted before returning.
+                    vm.addLayer()
+                    assertTrue(vm.createDocument("After viewport regression", 32, 32))
+                }
+                val saved = withContext(Dispatchers.IO) { ProjectIO.load(directory) }
+                assertEquals(original.id, saved.id)
+                assertEquals(original.name, saved.name)
+                assertEquals(original.width, saved.width)
+                assertEquals(original.height, saved.height)
+                assertEquals(original.layerCount() + 1, saved.layerCount())
+            } finally {
+                withContext(Dispatchers.Main) { vm.detachCanvas(view) }
+            }
+        }
     }
 
     @Test

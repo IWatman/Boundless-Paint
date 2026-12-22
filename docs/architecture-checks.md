@@ -55,3 +55,21 @@ The JVM modules graphics and adjustments have independent tests and no Android d
 ## 9. verify all modules and lint before publishing
 
 CI and release builds verify translations, all four JVM suites, lint and debug APKs before signing. Run CI manually for Android 14 GL and editor checks. Tested both YAML files and Bash syntax, valid and missing/invalid report summaries, 901 translated resources, Gradle checks and the equivalent 23 tests on a local emulator. Hosted Actions execution is pending a push.
+
+## 10. cover navigation and saving across editor state changes
+
+The new device test sends stylus hover and finger events, checks pan and fit without replacing StudioUiState, adds a layer, switches documents and reloads the original project. A memory-failure path now clears the failed stroke before resuming waiters. Memory exhaustion was reviewed without forcing a device allocation failure.
+
+- Re-ran all 948 JVM tests. All passed, including three exact image comparisons. Debug and release builds passed, APK signature verified, debug lint reported no issues.
+- Android 14 emulator, full instrumentation suite. 51 passed, 1 skipped because the encoder lacks 4K. No failures. No physical pen or tablet measurements in this run.
+- Repeating the standalone JVM benchmark from step 1 gave mean batch times of 0.35 / 0.16, 1.51 / 0.83, 2.23 / 1.08, 1.14 / 0.97 and 2.32 / 1.24 ms in the same row order (one / four threads). These results do not establish a CPU speedup.
+
+Three isolated runs of `PenBrushQaTest.twoLevelWashKeepsPixelsAndMeasuresInputWork` on Android 14 gave the following median of the per-run p95 input callback times. The final pixel fingerprints matched in each pair.
+
+| Wash | Synchronous (ms) | Two-level (ms) |
+| --- | ---: | ---: |
+| 80 px | 13.36 | 0.60 |
+| 300 px | 14.24 | 0.50 |
+| 500 px | 13.71 | 0.55 |
+
+Both modes ran in this same build. Two-level rendering already existed in 0.6.8. The callback timings exclude display latency and cannot be used to compare against the Android 16 results in step 1.
