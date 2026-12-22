@@ -79,7 +79,7 @@ Windows, JDK 21 and the Android SDK (platform 37.1) are required. All other tool
 
 ```powershell
 . .\tools\env.ps1                                   # session environment variables
-.\gradlew.bat :core:test                            # JVM tests of the core
+.\gradlew.bat :graphics:test :adjustments:test :core:test  # JVM engine tests
 .\gradlew.bat :app:assembleDebug                    # debug APK
 .\gradlew.bat :app:connectedDebugAndroidTest        # GPU tests on a device or emulator
 .\.venv\Scripts\python tools\gen_assets.py --check  # check the procedural brush assets
@@ -91,7 +91,9 @@ Releases are built by GitHub Actions: bump the default `appVersion` in `app/buil
 
 | Module | What is inside |
 |---|---|
-| `core/` | Pure Kotlin, no Android. Document model, 256² tiles in half float, history, brush engine, blend modes, adjustments, selections, transforms, fills, guides, project format. Covered by JVM tests |
+| `graphics/` | Pure Kotlin color math, geometry, half-float tiles, masks and patches |
+| `adjustments/` | Color corrections, lookup tables and parameter codecs. Depends on `graphics` |
+| `core/` | Pure Kotlin document model, history, brush engine, blend modes, selections, transforms, fills, guides, project format. Covered by JVM tests |
 | `app/` | Android app: canvas on OpenGL ES 3 (layer compositing, masks, adjustments), input and gesture handling, UI on Jetpack Compose, updates |
 | `.github/` | CI (unit tests and debug build on every push) and the release workflow (signed APK on a `v*` tag) |
 | `tools/` | Environment, QA helper for the emulator, procedural asset generator and brush catalog (`tools/catalog`) |

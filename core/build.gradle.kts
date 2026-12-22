@@ -15,6 +15,8 @@ kotlin {
 }
 
 dependencies {
+    api(project(":graphics"))
+    api(project(":adjustments"))
     // Public API exposes JsonObject (Document.guides, UnknownAdjust).
     api(libs.kotlinx.serialization.json)
     implementation(libs.lz4)

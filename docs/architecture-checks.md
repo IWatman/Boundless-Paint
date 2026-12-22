@@ -47,3 +47,7 @@ Consecutive pixel batches retain the latest tile per layer and coordinate and re
 ## 7. use hardware pigment interpolation and preview Stamp on the GPU
 
 Wet previews use a single hardware-filtered pigment lookup with separate packed grain. The Stamp dialog previews threshold and strength for eligible raster layers without an active selection. Applying the filter and computing saved pigment stay on the CPU. Verified JVM suites and 23 Android tests, including CPU comparisons, cancellation, untouched document pixels, both sides of a wet tile seam and six interpolation points. The seam fixture now uses the production linear sampler at the original tolerance.
+
+## 8. separate graphics primitives and color adjustments
+
+The JVM modules graphics and adjustments have independent tests and no Android dependency. Core retains document-specific masked edits and cross-module parity vectors. Compared the 19 relocated source and test files with the previous commit. Package names and file contents match. Verified 23 graphics, 5 adjustment, 787 core, 133 app JVM tests and 23 Android scenarios.

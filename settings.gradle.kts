@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Boundless Paint"
-include(":core", ":app")
+include(":graphics", ":adjustments", ":core", ":app")
