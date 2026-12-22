@@ -306,6 +306,7 @@ class StudioViewModel(
     // explicitly establish ordering with the last lifted stroke.
     private var doc: Document = Document.create(1, 1)
     private class Drying(val engine: StrokeEngine) {
+        var inputReady = false
         val published = kotlinx.coroutines.CompletableDeferred<Unit>()
     }
     private var drying: Drying? = null
@@ -326,6 +327,10 @@ class StudioViewModel(
     // A dependent edit can force this hand-off. Normally the last packed frame is ready already.
     private fun startLiftedDrying() {
         val job = lifted ?: return
+        // Explicit hand-off (e.g. a third pen-down) needs the preview slot back.
+        // Never start compositing against a layer that lacks the previous patch.
+        publishOne()
+        if (lifted !== job) return
         lifted = null
         try {
             val task = job.engine.startDrying { canvas?.showWatercolor(job.engine) }
@@ -333,7 +338,12 @@ class StudioViewModel(
             drying = job
             Dispatchers.Default.asExecutor().execute {
                 task.run()
-                viewModelScope.launch { if (drying === job) publishDrying() }
+                viewModelScope.launch {
+                    if (drying === job) {
+                        publishOne()
+                        if (lifted?.inputReady == true) startLiftedDrying()
+                    }
+                }
             }
         } catch (_: OutOfMemoryError) {
             // Dispatch itself can fail after installing the job. A waiter may resume
@@ -348,8 +358,20 @@ class StudioViewModel(
         }
     }
 
+    // A second pen-up may leave its last preview on screen while the first
+    // stroke dries. Whichever finishes last starts the next composite on Main.
+    private fun inputReady(job: Drying) {
+        if (lifted !== job) return
+        job.inputReady = true
+        if (drying == null) startLiftedDrying()
+    }
+
     private fun publishDrying() {
         startLiftedDrying()
+        publishOne()
+    }
+
+    private fun publishOne() {
         val job = drying ?: return
         drying = null
         val patch = try {
@@ -1001,11 +1023,12 @@ class StudioViewModel(
         val pending = pendingVectorStroke
         pendingVectorStroke = null
         stroke = null
-        publishDrying()
+        val wet = engine.frameWatercolor && pending == null && !strokeOnMask
+        if (!wet) publishDrying()
         val document = doc
         val layerId = document.activeId ?: return
         val commit = try {
-            if (engine.frameWatercolor && pending == null && !strokeOnMask) {
+            if (wet) {
                 val job = Drying(engine)
                 strokeTiming = null
                 _state.update { it.copy(canUndo = true, canRedo = false) }
@@ -1013,11 +1036,11 @@ class StudioViewModel(
                     canvas?.showWatercolor(engine)
                     lifted = job
                     engine.closeWetInput {
-                        viewModelScope.launch { if (lifted === job) startLiftedDrying() }
+                        viewModelScope.launch { inputReady(job) }
                     }
                 } else {
                     lifted = job
-                    startLiftedDrying()
+                    inputReady(job)
                 }
                 saveInputSettingsAfterStroke()
                 rememberColor(_state.value.color)
@@ -5030,6 +5053,18 @@ class StudioViewModel(
         }
     }
 
+    /** UI commands that do not need a synchronous result can leave Main free while paint settles. */
+    private fun afterPaint(command: () -> Unit) {
+        if (!paintPending) return command()
+        val target = doc
+        viewModelScope.launch {
+            awaitPendingPaint()
+            if (doc === target) command()
+        }
+    }
+
+    override fun requestSave() = afterPaint { save() }
+
     override fun save() {
         // The app is going to the background: finalize a running microphone recording now (no background capture).
         if (_state.value.video?.recordingAudio == true) stopAudioRecording()
@@ -5189,14 +5224,13 @@ class StudioViewModel(
         exportOptions.value = pendingExport ?: ExportOptions()
     }
 
-    override fun shareImage() {
+    override fun shareImage() = afterPaint {
         // A shape, transform, gradient or liquify in progress is part of the drawing the user sees.
         commitDocumentEdits()
         shareRequest.value = true
     }
 
-    override fun exportPsd() {
-        publishDrying()
+    override fun exportPsd() = afterPaint {
         psdRequest.value = true
     }
 
@@ -5220,8 +5254,7 @@ class StudioViewModel(
         imported.id
     }
 
-    override fun startExport(options: ExportOptions) {
-        publishDrying()
+    override fun startExport(options: ExportOptions) = afterPaint {
         pendingExport = options
         exportOptions.value = null
         exportRequest.value = true

@@ -1021,6 +1021,7 @@ interface StudioActions {
     fun straightenCanvas(angleDeg: Float) {}
     fun openHome()
     fun save()
+    fun requestSave() = save()
     fun exportImage()
     /** Sends the flattened drawing to another app through the Android share sheet. */
     fun shareImage() {}

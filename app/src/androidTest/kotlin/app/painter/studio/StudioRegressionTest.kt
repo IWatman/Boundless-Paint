@@ -575,6 +575,39 @@ class StudioRegressionTest {
         }
     }
 
+    @Test
+    fun immediateDocumentSwitchPersistsThreeRapidWatercolorStrokes() = runBlocking {
+        withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } }
+        val previousId = withContext(Dispatchers.Main) {
+            vm.selectBrush("watercolor.wet_wash")
+            assertEquals("watercolor.wet_wash", vm.state.value.currentBrushId)
+            vm.setBrushSize(12f)
+            val id = document().id
+            // Keep Main throughout: no drying publication can interleave these separate strokes.
+            for ((index, y) in listOf(12f, 32f, 52f).withIndex()) {
+                val start = index * 100L
+                vm.onStrokeBegin(InputPoint(10f, y, timeMs = start, isStylus = true))
+                vm.onStrokeMove((1..10).map {
+                    InputPoint(10f + 4f * it, y, timeMs = start + it * 8L, isStylus = true)
+                })
+                vm.onStrokeEnd()
+            }
+            // The transition itself must drain drying and persist the previous document.
+            assertTrue(vm.createDocument("After rapid watercolor", 32, 32))
+            assertNotEquals(id, document().id)
+            id
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            ProjectIO.load(File(root, "files/projects/$previousId"))
+        }
+        assertEquals(previousId, loaded.id)
+        val pixel = FloatArray(4)
+        for (y in listOf(12, 32, 52)) {
+            loaded.activeRaster!!.pixels.getPixel(30, y, pixel)
+            assertTrue("Document switch lost rapid watercolor stroke at y=$y", pixel[3] > 0f)
+        }
+    }
+
     private fun document(): Document = StudioViewModel::class.java.getDeclaredField("doc").run {
         isAccessible = true
         get(vm) as Document

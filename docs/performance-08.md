@@ -13,3 +13,7 @@ The 8192² sparse tests exercise a stroke crossing seams, alternate input groupi
 ## 3. limit live filter work to changed tiles and neighbours
 
 Pixel patches and undo/redo now supply their tile keys. Eight local effects rebuild affected tiles plus the read halo. Global effects, hidden paper, incomplete caches and structure changes use the full pass. Removed the duplicate refresh on layer insertion. Verified JVM suites and debug APKs, 17 editor scenarios and isolated stress and pixel comparisons across edges, junctions and stacked effects. The 2048² diagnostic measured 64.67, 35.91 and 35.97 ms on the targeted repeat, down from a baseline median of 88.29 ms. This is a desktop JVM microbenchmark.
+
+## 4. defer dependent watercolor and menu work
+
+The next wet pen-up can retain its preview while the preceding stroke dries. Publication remains ordered. Menu save, share and export can suspend until publication. A third pen-down that needs the preview slot, immediate undo and lifecycle save can still synchronize. Verified 959 JVM tests, debug builds and 18 Android editor cases including three consecutive wet strokes followed by a document switch and reload.

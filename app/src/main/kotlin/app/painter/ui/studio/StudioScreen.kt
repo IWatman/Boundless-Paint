@@ -1175,7 +1175,7 @@ private fun StudioTopBar(
                         }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.save)) },
-                            onClick = { menuOpen = false; actions.save() },
+                            onClick = { menuOpen = false; actions.requestSave() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.export_image)) },
