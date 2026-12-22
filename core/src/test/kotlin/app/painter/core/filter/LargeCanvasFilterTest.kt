@@ -40,7 +40,9 @@ class LargeCanvasFilterTest {
             val ink = if (i == 1) 1f else 0f
             for (y in 984 until 1024) for (x in 984 until 1024) paint.setPixel(x, y, ink, ink, ink, 1f)
             assertEquals(setOf(changed), paint.keys())
-            times[i] = measureNanoTime { full() }
+            times[i] = measureNanoTime {
+                LiveFilterRefresh.refresh(doc, setOf(changed), threads = 2)
+            }
             cache.getPixel(1024, 1000, pixel)
             if (i == 1) assertEquals(1f, pixel[0]) else assertTrue(pixel[0] < 0.99f)
             assertEquals(1f, pixel[3])

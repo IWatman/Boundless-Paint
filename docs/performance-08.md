@@ -9,3 +9,7 @@ Long-press the version in studio Settings to toggle the overlay. It samples draw
 ## 2. stress sparse canvases and benchmark live blur
 
 The 8192² sparse tests exercise a stroke crossing seams, alternate input grouping and a 512 px brush with two undo/redo cycles. A 2048² eight-layer fixture edits 40 × 40 pixels on one tile. After warm-up, full blur rebuilds took 147.18, 88.29 and 85.17 ms using two threads. Run ./gradlew :core:test --tests '*LargeCanvas*' --rerun and inspect core/build/large-canvas.txt. Timings are diagnostic only. All 955 JVM checks and both debug builds passed.
+
+## 3. limit live filter work to changed tiles and neighbours
+
+Pixel patches and undo/redo now supply their tile keys. Eight local effects rebuild affected tiles plus the read halo. Global effects, hidden paper, incomplete caches and structure changes use the full pass. Removed the duplicate refresh on layer insertion. Verified JVM suites and debug APKs, 17 editor scenarios and isolated stress and pixel comparisons across edges, junctions and stacked effects. The 2048² diagnostic measured 64.67, 35.91 and 35.97 ms on the targeted repeat, down from a baseline median of 88.29 ms. This is a desktop JVM microbenchmark.

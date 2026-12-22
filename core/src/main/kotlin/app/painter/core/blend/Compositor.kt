@@ -188,7 +188,10 @@ object Compositor : NodeRenderer {
      * Composites only the tile at [key] (same rules as [flatten]); null when the result is transparent there
      * and there is no paper. Cheap enough for per-pixel sampling on large canvases.
      */
-    fun flattenTile(doc: Document, key: TileKey, includePaper: Boolean): Tile? {
+    fun flattenTile(doc: Document, key: TileKey, includePaper: Boolean): Tile? =
+        flattenTile(doc, key, includePaper, doc.root.children)
+
+    internal fun flattenTile(doc: Document, key: TileKey, includePaper: Boolean, nodes: List<Node>): Tile? {
         val acc = TileGrid(doc.width, doc.height)
         if (includePaper && doc.paper.visible) {
             val p = doc.paper.color
@@ -196,7 +199,7 @@ object Compositor : NodeRenderer {
             var i = 0
             while (i < Tile.CHANNELS) { d.write(i, p.r, p.g, p.b, 1f); i += 4 }
         }
-        Stack(key, doc.gammaCorrect).render(doc.root.children, acc, false, null)
+        Stack(key, doc.gammaCorrect).render(nodes, acc, false, null)
         return acc.get(key)
     }
 

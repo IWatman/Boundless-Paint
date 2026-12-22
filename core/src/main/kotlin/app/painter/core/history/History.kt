@@ -52,7 +52,7 @@ class History(
         private set
 
     /** Invoked after every change of the stacks. */
-    var onChanged: (() -> Unit)? = null
+    var onChanged: ((Command?) -> Unit)? = null
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -78,7 +78,7 @@ class History(
         undoStack.addLast(cmd)
         totalBytes += cmd.byteSize
         evict()
-        onChanged?.invoke()
+        onChanged?.invoke(cmd)
     }
 
     /** Reverts the latest step. Returns false if there is nothing to undo. */
@@ -86,7 +86,7 @@ class History(
         val cmd = undoStack.removeLastOrNull() ?: return false
         cmd.revert(doc)
         redoStack.addLast(cmd)
-        onChanged?.invoke()
+        onChanged?.invoke(cmd)
         return true
     }
 
@@ -95,7 +95,7 @@ class History(
         val cmd = redoStack.removeLastOrNull() ?: return false
         cmd.apply(doc)
         undoStack.addLast(cmd)
-        onChanged?.invoke()
+        onChanged?.invoke(cmd)
         return true
     }
 
@@ -104,7 +104,7 @@ class History(
         undoStack.clear()
         redoStack.clear()
         totalBytes = 0
-        onChanged?.invoke()
+        onChanged?.invoke(null)
     }
 
     private fun evict() {

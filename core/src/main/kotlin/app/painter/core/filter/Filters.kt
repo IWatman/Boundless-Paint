@@ -112,6 +112,20 @@ object Filters {
         process(grid, params, padded, keys, null, false, Geometry(content), threads, source)
     }
 
+    /** Reuse the full pass kernel. Source includes the read halo and is immutable during processing. */
+    internal fun applyLocal(
+        dst: TileGrid, params: FilterParams, keys: Set<TileKey>, source: Map<TileKey, Tile?>, threads: Int,
+    ) {
+        val canvas = IntRect(0, 0, dst.width, dst.height)
+        val output = TileGrid(dst.width, dst.height)
+        // Preserve the padding outside the document on partial edge tiles.
+        for (k in keys) if ((k.tx + 1) * TILE > dst.width || (k.ty + 1) * TILE > dst.height) {
+            output.put(k, source.getValue(k)?.copy())
+        }
+        process(output, params, canvas, keys.toList(), null, false, Geometry(canvas), threads, source)
+        for (k in keys) dst.put(k, output.get(k))
+    }
+
     /** Runs the tile jobs of one filter pass. */
     private fun process(
         grid: TileGrid,

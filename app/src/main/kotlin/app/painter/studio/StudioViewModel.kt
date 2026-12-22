@@ -71,6 +71,7 @@ import app.painter.core.fill.RefSource
 import app.painter.core.fill.Region
 import app.painter.core.fill.RegionParams
 import app.painter.core.fill.Spread
+import app.painter.core.filter.LiveFilterRefresh
 import app.painter.core.filter.FilterParams
 import app.painter.core.filter.StampParams
 import app.painter.core.filter.Filters
@@ -588,10 +589,10 @@ class StudioViewModel(
     )
 
     init {
-        history.onChanged = {
+        history.onChanged = { command ->
             lastFill = null
             markDirty()
-            refreshFilterLayers()
+            refreshFilterLayers((command as? TilePatchCommand)?.patch)
             refreshLayers()
             scheduleTimelapse()
         }
@@ -5282,27 +5283,13 @@ class StudioViewModel(
             TileGrid(doc.width, doc.height),
         )
         history.execute(doc, AddLayer(layer))
-        refreshFilterLayers()
         canvas?.invalidate(null, null)
     }
 
-    /** Recomputes the cache of every visible root filter layer, bottom-to-top. */
-    private fun refreshFilterLayers() {
-        val filters = doc.root.children.filterIsInstance<FilterLayer>()
-        if (filters.isEmpty()) return
-        for (filter in filters) {
-            if (!filter.visible) continue
-            val index = doc.root.indexOf(filter)
-            if (index <= 0) {
-                filter.pixels.clear()
-                canvas?.invalidate(filter.id, null)
-                continue
-            }
-            val below = doc.root.children.subList(0, index)
-            Compositor.flattenInto(doc, below, includePaper = true, dst = filter.pixels)
-            Filters.applyToGrid(filter.pixels, filter.params, threads = STROKE_THREADS)
-            canvas?.invalidate(filter.id, null)
-        }
+    private fun refreshFilterLayers(patch: TilePatch? = null) {
+        if (doc.root.children.none { it is FilterLayer && it.visible }) return
+        val changed = patch?.let { it.before.keys + it.after.keys }
+        LiveFilterRefresh.refresh(doc, changed, STROKE_THREADS) { id, keys -> canvas?.invalidate(id, keys) }
     }
 
     override fun setLiquifySize(size: Float) {
