@@ -1,0 +1,25 @@
+# Editor architecture checks
+
+Starting point is `66762af` (0.6.8). Use `git log --oneline 66762af..HEAD -- docs/architecture-checks.md` to find each checkpoint.
+
+## 1. Pixel and timing baseline
+
+Run `./gradlew :core:test --tests '*StrokeBench' --rerun` for the desktop JVM benchmark.
+The benchmark reports the faster of two measured runs after warm-up, in milliseconds per batch.
+Each run includes 32 motion batches and one end-of-stroke call. Values below are means on the
+16-logical-processor Windows development machine with JDK 21. They are diagnostic, sensitive to
+machine load, and do not measure display latency.
+
+| Stroke | 1 thread | 4 threads |
+| --- | ---: | ---: |
+| 20 px round | 0.28 | 0.14 |
+| 300 px soft | 1.37 | 0.82 |
+| 500 px bitmap | 2.16 | 1.03 |
+| 200 px smudge | 1.13 | 0.99 |
+| 80 px watercolor | 2.22 | 1.19 |
+
+The pre-refactor Android 16 emulator run of `PenBrushQaTest.twoLevelWashKeepsPixelsAndMeasuresInputWork`
+measured 95th percentile input work of 0.65, 0.71 and 0.41 ms for the 80, 300 and 500 px asynchronous
+wash respectively. Device performance and physical pen latency require separate measurements.
+
+Three PNGs under `core/src/test/resources/goldens/editor` cover translucent paint, watercolor and blur across the x=256 tile boundary. `EditorGoldenTest` compares every ARGB pixel. Regenerate only for an intentional rendering change by setting `PAINTER_WRITE_GOLDENS` to the absolute output directory and running `./gradlew :core:test --tests '*EditorGoldenTest' --rerun`, then unset it and review the images. Verified 810 core and 122 app JVM tests with generation disabled.
