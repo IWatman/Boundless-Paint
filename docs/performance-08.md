@@ -21,3 +21,7 @@ The next wet pen-up can retain its preview while the preceding stroke dries. Pub
 ## 5. coalesce autosave timers and wait for pending writes
 
 Autosave now advances one deadline during bursts, waits for a preceding writer before collecting tile differences and checks busy tools every 200 ms after the quiet period. Explicit saves keep their ordered snapshot semantics. Verified 965 JVM tests including six deterministic scheduler cases, debug builds and 18 Android editor scenarios.
+
+## 6. upload only occupied and previously occupied preview rows
+
+Ordinary brush preview textures are initialized in full. Subsequent transfers cover the union of the previous and current nonzero rows after frame coalescing. A repeated four-row stripe uploaded 8 KiB instead of 512 KiB, verified by the GL test including movement and clearing. This saves transfer bytes, while the initial CPU snapshot still covers a full tile. Verified 967 JVM tests, debug builds and 26 GL and editor scenarios.

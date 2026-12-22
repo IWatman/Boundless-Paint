@@ -223,6 +223,7 @@ internal class CanvasRenderer(
     }
 
     private var previewWet = false
+    private val previewRows = PreviewRows()
     private var previewTex = IntArray(0)
     private var dryingTex = IntArray(0)
     private var dryingLayer: String? = null
@@ -243,6 +244,7 @@ internal class CanvasRenderer(
         dryingMode = previewStrokeMode
         dryingStrength = previewStrokeStrength
         previewLayerId = null
+        previewRows.clear()
         previewTex = IntArray(dryingTex.size)
     }
 
@@ -335,6 +337,7 @@ internal class CanvasRenderer(
         tips = emptyList()
         tipTiles.clear()
         tipMasks.clear()
+        previewRows.clear()
         previewTex.fill(0)
         dryingTex = IntArray(0)
         dryingLayer = null
@@ -724,16 +727,25 @@ internal class CanvasRenderer(
         val wet = data.size == WetPreview.SHORTS
         val width = if (wet) WetPreview.WIDTH else Tile.SIZE
         val height = if (wet) WetPreview.HEIGHT else Tile.SIZE
-        if (arr[i] == 0) arr[i] = createSampledTexture(width, height)
+        val fresh = arr[i] == 0
+        if (fresh) arr[i] = createSampledTexture(width, height)
+        val band = if (!wet && arr === previewTex) previewRows.update(i, data, fresh) else null
+        if (band != null && band.isEmpty()) {
+            pool.release(data)
+            return
+        }
+        val y = band?.first ?: 0
+        val rows = if (band == null) height else band.last - y + 1
+        val count = rows * width * 4
         val buf = upload ?: ByteBuffer.allocateDirect(StagingPool.TILE_FLOATS * 2)
             .order(ByteOrder.nativeOrder()).asShortBuffer().also { upload = it }
         buf.clear()
-        buf.put(data)
-        PaintMetrics.upload(data.size * Short.SIZE_BYTES)
+        buf.put(data, y * width * 4, count)
+        PaintMetrics.upload(count * Short.SIZE_BYTES)
         buf.flip()
         pool.release(data)
         GL.glBindTexture(GL.GL_TEXTURE_2D, arr[i])
-        GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, width, height, GL.GL_RGBA, GL.GL_HALF_FLOAT, buf)
+        GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, y, width, rows, GL.GL_RGBA, GL.GL_HALF_FLOAT, buf)
     }
 
     private fun uploadMaskTile(arr: IntArray, u: MaskUpload) {
@@ -1253,7 +1265,10 @@ internal class CanvasRenderer(
         lutSeen.clear()
     }
 
-    private fun clearPreviewTextures() = deleteTextures(previewTex)
+    private fun clearPreviewTextures() {
+        previewRows.clear()
+        deleteTextures(previewTex)
+    }
 
     private fun link(vs: String, fs: String): Int {
         val v = compile(GL.GL_VERTEX_SHADER, vs)

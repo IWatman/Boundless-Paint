@@ -383,6 +383,83 @@ class BlendParityTest {
     }
 
     @Test
+    fun ordinaryPreviewClearsOldRowsWhenStripeMovesAndDisappears() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(256, 256)
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(256, 256)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            val id = doc.activeId!!
+            renderer.applyPreview(id, false, 0.5f, true, emptyList(), longArrayOf())
+            fun upload(blueY: Int?) {
+                val data = pool.obtain()
+                data.fill(0)
+                fun stripe(top: Int, channel: Int) {
+                    for (y in top until top + 4) for (x in 0 until 256) {
+                        val offset = (y * 256 + x) * 4
+                        data[offset + channel] = app.painter.core.raster.Half.fromFloat(0.5f)
+                        data[offset + 3] = app.painter.core.raster.Half.fromFloat(0.5f)
+                    }
+                }
+                stripe(30, 0)
+                if (blueY != null) stripe(blueY, 2)
+                renderer.postPreview(id, listOf(TileUpload(id, 0, 0, data)), wet = false)
+            }
+            fun pixel(y: Int, expected: FloatArray) {
+                renderer.setView(ViewTransform().apply {
+                    placeDocPoint(128.5f, y + 0.5f, 0.5f, 0.5f, 1f, 0f)
+                })
+                renderer.onDrawFrame(null)
+                val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                gl.checkGl("ordinary preview row $y")
+                for (ch in 0..3) org.junit.Assert.assertEquals("row $y channel $ch",
+                    expected[ch], (bytes.get(ch).toInt() and 255) / 255f, 0.01f)
+            }
+            val red = floatArrayOf(1f, 0.75f, 0.75f, 1f)
+            val blue = floatArrayOf(0.75f, 0.75f, 1f, 1f)
+            val white = floatArrayOf(1f, 1f, 1f, 1f)
+            upload(90)
+            pixel(31, red)
+            pixel(91, blue)
+            pixel(151, white)
+            upload(150)
+            pixel(91, white)
+            pixel(151, blue)
+            pixel(31, red)
+            upload(null)
+            pixel(91, white)
+            pixel(151, white)
+            pixel(31, red)
+            // Repeat the shrunken buffer, then grow it in the opposite direction.
+            PaintMetrics.reset()
+            PaintMetrics.enabled = true
+            try {
+                upload(null)
+                pixel(151, white)
+                val report = PaintMetrics.snapshot()
+                check("upload 8.0 KiB" in report) { report }
+            } finally {
+                PaintMetrics.enabled = false
+                PaintMetrics.reset()
+            }
+            upload(10)
+            pixel(11, blue)
+            pixel(151, white)
+            pixel(31, red)
+            check(doc.activeRaster!!.pixels.keys().isEmpty())
+        }
+    }
+
+    @Test
     fun blendModes() {
         val (modes, cases) = blendVectors()
         check(cases.isNotEmpty() && modes.isNotEmpty()) { "blend.json has no vectors" }
