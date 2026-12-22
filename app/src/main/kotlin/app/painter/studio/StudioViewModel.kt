@@ -755,6 +755,11 @@ class StudioViewModel(
         }
     }
 
+    internal fun releaseFreeBuffers() {
+        canvas?.releaseFreeBuffers()
+        TilePool.shared.clearFree()
+    }
+
     fun detachCanvas(view: CanvasView) {
         if (canvas === view) {
             startLiftedDrying()
@@ -764,6 +769,7 @@ class StudioViewModel(
             canvasStateJob?.cancel()
             canvasStateJob = null
             discardStrokePoints()
+            releaseFreeBuffers()
             canvasRef = null
         }
     }

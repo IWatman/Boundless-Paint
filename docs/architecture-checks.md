@@ -35,3 +35,7 @@ Document metadata reads are now side-effect free. Project transitions suspend un
 ## 4. isolate viewport updates from editor state
 
 Canvas movement updates an independent viewport flow consumed by the toolbar and overlays. Pan and zoom no longer copy StudioUiState. Reviewed the consumers, ran the JVM checks, built both debug APKs and passed all 16 studio scenarios on Android 14.
+
+## 5. budget and trim reusable paint buffers
+
+Regular and wet upload buffers share 1/32 of the VM heap clamped to 2–16 MiB per canvas, previously up to 42.35 MiB together. Stopping the activity or detaching the canvas releases free staging and working tiles. Live allocations and undo history are independent. Verified 938 JVM tests including six pool checks, debug builds and 21 Android editor and GL tests.

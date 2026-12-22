@@ -52,6 +52,9 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     private val transform = ViewTransform()
     private val pool = StagingPool()
     private val sync = DocumentSync(pool)
+
+    internal fun releaseFreeBuffers() = pool.clearFree()
+
     private val renderer: CanvasRenderer
     private val router: GestureRouter
     private var fitPending = false

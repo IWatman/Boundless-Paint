@@ -14,6 +14,7 @@ import app.painter.core.raster.MaskTile
 import app.painter.core.raster.Tile
 import app.painter.core.raster.TileGrid
 import app.painter.core.raster.TileKey
+import app.painter.core.stroke.WetPreview
 
 /** Immutable copy of a node's display-relevant properties. */
 internal data class SnapNode(
@@ -83,21 +84,36 @@ internal class RenderBatch(
 )
 
 /** Thread-safe pool of tile-sized binary16 arrays used as upload staging. */
-internal class StagingPool(private val maxRetained: Int = 64) {
+internal class StagingPool(
+    private val maxBytes: Int = (Runtime.getRuntime().maxMemory() / 32)
+        .coerceIn(2L shl 20, 16L shl 20).toInt(),
+) {
     private val free = ArrayDeque<ShortArray>()
-
     private val wet = ArrayDeque<ShortArray>()
-    fun obtainWet(): ShortArray = synchronized(free) {
-        wet.removeLastOrNull() ?: ShortArray(app.painter.core.stroke.WetPreview.SHORTS)
-    }
+
+    val retainedBytes: Int get() = synchronized(free) { bytesLocked() }
+
+    private fun bytesLocked() = (free.size * TILE_FLOATS + wet.size * WetPreview.SHORTS) * Short.SIZE_BYTES
+
+    fun obtainWet(): ShortArray = synchronized(free) { wet.removeLastOrNull() } ?: ShortArray(WetPreview.SHORTS)
 
     fun obtain(): ShortArray = synchronized(free) { free.removeLastOrNull() } ?: ShortArray(TILE_FLOATS)
 
     fun release(a: ShortArray) {
-        synchronized(free) {
-            val list = if (a.size == TILE_FLOATS) free else wet
-            if (list.size < maxRetained) list.addLast(a)
+        val list = when (a.size) {
+            TILE_FLOATS -> free
+            WetPreview.SHORTS -> wet
+            else -> return
         }
+        synchronized(free) {
+            if (maxBytes >= 0 && bytesLocked() <= maxBytes - a.size * Short.SIZE_BYTES) list.addLast(a)
+        }
+    }
+
+    /** In-flight arrays belong to their consumers until release. */
+    fun clearFree() = synchronized(free) {
+        free.clear()
+        wet.clear()
     }
 
     companion object {
