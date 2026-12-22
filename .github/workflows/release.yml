@@ -20,6 +20,17 @@ jobs:
       - name: Install Android SDK platform and build tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"'
 
+      - name: Check Russian resources
+        run: python3 tools/check_localization.py
+      - name: Run JVM tests, lint and build both debug APKs
+        run: >-
+          ./gradlew :graphics:test :adjustments:test :core:test :app:testDebugUnitTest
+          :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+          --continue --console=plain
+      - name: Summarize verification
+        if: always()
+        run: python3 tools/ci_summary.py >> "$GITHUB_STEP_SUMMARY"
+
       - name: Restore the signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}

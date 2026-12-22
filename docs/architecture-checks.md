@@ -51,3 +51,7 @@ Wet previews use a single hardware-filtered pigment lookup with separate packed 
 ## 8. separate graphics primitives and color adjustments
 
 The JVM modules graphics and adjustments have independent tests and no Android dependency. Core retains document-specific masked edits and cross-module parity vectors. Compared the 19 relocated source and test files with the previous commit. Package names and file contents match. Verified 23 graphics, 5 adjustment, 787 core, 133 app JVM tests and 23 Android scenarios.
+
+## 9. verify all modules and lint before publishing
+
+CI and release builds verify translations, all four JVM suites, lint and debug APKs before signing. Run CI manually for Android 14 GL and editor checks. Tested both YAML files and Bash syntax, valid and missing/invalid report summaries, 901 translated resources, Gradle checks and the equivalent 23 tests on a local emulator. Hosted Actions execution is pending a push.
