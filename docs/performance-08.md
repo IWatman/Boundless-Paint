@@ -33,3 +33,7 @@ Ordinary previews skip the brush work outside occupied rows. Watercolor skips gr
 ## 8. compress older raster history entries off the UI thread
 
 History keeps the latest undo entry raw when scheduling and packs older binary16 snapshots with LZ4 on one worker. Only smaller results still in undo or redo are installed. Precise float tiles remain unmodified. Verified 972 JVM tests, debug builds and 18 Android editor scenarios including queued saves and repeated undo/redo.
+
+## 9. extract selection presentation and fix stale layer thumbnails
+
+SelectionPresenter computes contours off the UI thread from batches of eight tiles and their neighbours. A changed mask supersedes older work. LayerThumbnailCache checks tile identity and version and holds weak references to grids, tiles and images. Verified 976 JVM tests including same-version replacements, undo, a nine-tile outline and cancellation, both debug builds and 27 GL and editor scenarios.
