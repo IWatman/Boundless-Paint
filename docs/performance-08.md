@@ -17,3 +17,7 @@ Pixel patches and undo/redo now supply their tile keys. Eight local effects rebu
 ## 4. defer dependent watercolor and menu work
 
 The next wet pen-up can retain its preview while the preceding stroke dries. Publication remains ordered. Menu save, share and export can suspend until publication. A third pen-down that needs the preview slot, immediate undo and lifecycle save can still synchronize. Verified 959 JVM tests, debug builds and 18 Android editor cases including three consecutive wet strokes followed by a document switch and reload.
+
+## 5. coalesce autosave timers and wait for pending writes
+
+Autosave now advances one deadline during bursts, waits for a preceding writer before collecting tile differences and checks busy tools every 200 ms after the quiet period. Explicit saves keep their ordered snapshot semantics. Verified 965 JVM tests including six deterministic scheduler cases, debug builds and 18 Android editor scenarios.

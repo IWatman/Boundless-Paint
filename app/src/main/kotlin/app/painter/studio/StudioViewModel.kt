@@ -413,7 +413,17 @@ class StudioViewModel(
     /** Size the GL canvas was last reset to; undo/redo of a canvas command resets it when it differs. */
     private var lastCanvasWidth = 1
     private var lastCanvasHeight = 1
-    private var autosaveJob: Job? = null
+    private val autosave = AutosaveScheduler(
+        scope = viewModelScope,
+        delayMs = AUTOSAVE_DELAY_MS,
+        now = android.os.SystemClock::uptimeMillis,
+        busy = {
+            stroke != null || paintPending || transformSession != null || gradientLayerId != null ||
+                liquify?.session?.touched?.isNotEmpty() == true || _state.value.video?.recordingAudio == true
+        },
+        pendingWrite = { saveJob },
+        save = { if (dirtySinceSave) save(refreshList = false, withThumbnail = false) },
+    )
     /** Timelapse of the open project and the debounced capture after a change. */
     private var timelapseStore: TimelapseStore? = null
     private var timelapseJob: Job? = null
@@ -715,8 +725,7 @@ class StudioViewModel(
         if (onDisk) saveTracker.commitAll(d)
         guideController.load(d)
         history.clear()
-        autosaveJob?.cancel()
-        autosaveJob = null
+        autosave.cancel()
         dirtySinceSave = false
         editRevision = 0L
         savedRevision = 0L
@@ -5098,8 +5107,7 @@ class StudioViewModel(
         publishDrying()
         // A running MediaRecorder owns a file under audio/; moving the project tree now would break it.
         if (_state.value.video?.recordingAudio == true) return
-        autosaveJob?.cancel()
-        autosaveJob = null
+        autosave.cancel()
         commitPendingOpacity()
         // A frame group removed by undo leaves the metadata behind until redo; a save commits that removal.
         // The selected drawing track keeps its own editing frame when the document is in video mode.
@@ -5196,27 +5204,14 @@ class StudioViewModel(
         }
     }
 
-    /**
-     * Marks the document changed and (re)starts the autosave timer: the project is written
-     * [AUTOSAVE_DELAY_MS] after the last change, so a killed process loses at most that much work.
-     */
+    /** Save after the quiet period, once tools have committed and the previous writer has finished. */
     private fun markDirty() {
         // Project recency in the gallery comes from the manifest: strokes are pushed to history without
         // going through Command.apply, so they have to stamp the document here.
         doc.modified = maxOf(System.currentTimeMillis(), doc.modified + 1)
         editRevision++
         dirtySinceSave = true
-        autosaveJob?.cancel()
-        autosaveJob = viewModelScope.launch {
-            delay(AUTOSAVE_DELAY_MS)
-            // A stroke, a transform session or a gradient preview may already have touched layer tiles and
-            // hold pixels outside history: save only once all of them are done.
-            while (stroke != null || paintPending || transformSession != null || gradientLayerId != null ||
-                liquify?.session?.touched?.isNotEmpty() == true
-            ) delay(AUTOSAVE_DELAY_MS)
-            autosaveJob = null
-            save(refreshList = false, withThumbnail = false)
-        }
+        autosave.schedule()
     }
 
     override fun exportImage() {
