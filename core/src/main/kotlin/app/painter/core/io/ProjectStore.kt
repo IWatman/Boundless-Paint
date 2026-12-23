@@ -33,7 +33,7 @@ class ProjectStore(val rootDir: File) {
                 f.name.endsWith(FsUtil.OLD_SUFFIX) -> f.name.removeSuffix(FsUtil.OLD_SUFFIX)
                 else -> null
             }
-            if (base != null && base.isNotEmpty()) runCatching { ProjectIO.recover(File(rootDir, base)) }
+            if (base != null && isValidId(base)) runCatching { ProjectIO.recover(File(rootDir, base)) }
         }
     }
 

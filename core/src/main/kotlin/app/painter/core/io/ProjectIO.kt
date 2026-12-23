@@ -88,6 +88,7 @@ object ProjectIO {
      * the stored document and runs on the caller's thread.
      */
     fun updateThumbnail(dir: File, thumbnail: (Document) -> ByteArray?) {
+        recover(dir)
         if (!File(dir, MANIFEST).isFile) throw IOException("no project to update at $dir")
         val bytes = thumbnail(load(dir)) ?: return
         val tmp = File(dir, "$THUMB.tmp")
@@ -137,8 +138,8 @@ object ProjectIO {
      * `thumb.png` is wanted; it runs on the caller's thread, which must not be the main one.
      */
     fun saveDelta(doc: Document, dir: File, delta: SaveDelta, thumbnail: ((Document) -> ByteArray?)? = null) {
-        if (!File(dir, MANIFEST).isFile) throw IOException("no project to update at $dir")
         recover(dir)
+        if (!File(dir, MANIFEST).isFile) throw IOException("no project to update at $dir")
         // A loaded legacy project may have reconstructed a missing vector cache in memory. Recover the
         // old baseline before creating tmp: load() runs recovery and would otherwise delete our staging tree.
         var needsVectorBaseline = false
@@ -198,7 +199,6 @@ object ProjectIO {
             selection = if (delta.selectionPresent) SelectionDto(doc.selection.active) else null,
         )
         File(tmp, MANIFEST).writeText(manifestJson.encodeToString(ManifestDto.serializer(), manifest))
-        File(tmp, FsUtil.COMPLETE_MARKER).writeBytes(ByteArray(0))
         if (thumbnail != null) {
             thumbnail(load(tmp))?.let { File(tmp, THUMB).writeBytes(it) }
         } else {
@@ -206,6 +206,7 @@ object ProjectIO {
             val oldThumb = File(dir, THUMB)
             if (oldThumb.isFile) oldThumb.copyTo(File(tmp, THUMB), overwrite = true)
         }
+        File(tmp, FsUtil.COMPLETE_MARKER).writeBytes(ByteArray(0))
         commit(dir, tmp)
     }
 
@@ -377,17 +378,41 @@ object ProjectIO {
         val tmp = FsUtil.tmpOf(dir)
         val old = FsUtil.oldOf(dir)
         if (!dir.exists()) {
-            if (File(tmp, FsUtil.COMPLETE_MARKER).isFile) {
+            val marked = File(tmp, FsUtil.COMPLETE_MARKER).isFile
+            if (marked && hasValidManifest(tmp)) {
                 FsUtil.move(tmp, dir)
                 finishCommit(dir, old, carryOver = true)
-            } else if (old.exists()) {
+            } else if (old.exists() && hasValidManifest(old)) {
                 FsUtil.move(old, dir)
                 File(dir, FsUtil.COMPLETE_MARKER).delete()
+            } else if (marked || old.exists()) {
+                throw IOException("no readable recovery manifest at $dir")
             }
         } else if (old.exists()) {
-            finishCommit(dir, old, carryOver = true)
+            // Never discard a readable backup for a truncated manifest after the second rename.
+            if (!hasValidManifest(dir)) {
+                if (!hasValidManifest(old)) throw IOException("no readable recovery manifest at $dir")
+                val quarantine = Files.createTempDirectory(dir.absoluteFile.parentFile.toPath(), ".damaged-")
+                FsUtil.move(dir, quarantine.resolve("project").toFile())
+                FsUtil.move(old, dir)
+            } else {
+                finishCommit(dir, old, carryOver = true)
+            }
         }
         FsUtil.deleteRecursively(tmp)
+    }
+
+    // Only on interrupted transactions. An I/O or memory failure must leave both copies intact.
+    private fun hasValidManifest(dir: File): Boolean {
+        val file = File(dir, MANIFEST)
+        if (!file.isFile) return false
+        val text = file.readText()
+        return try {
+            val m = manifestJson.decodeFromString(ManifestDto.serializer(), text)
+            m.width > 0 && m.height > 0
+        } catch (_: IllegalArgumentException) {
+            false
+        }
     }
 
     private fun commit(dir: File, tmp: File, carryOver: Boolean = true) {
@@ -405,7 +430,8 @@ object ProjectIO {
 
     private fun finishCommit(dir: File, old: File, carryOver: Boolean) {
         if (old.exists() && carryOver) {
-            old.listFiles()?.forEach { f ->
+            val entries = old.listFiles() ?: throw IOException("cannot read $old")
+            entries.forEach { f ->
                 val target = File(dir, f.name)
                 if (f.name !in OWNED && !target.exists()) FsUtil.move(f, target)
             }

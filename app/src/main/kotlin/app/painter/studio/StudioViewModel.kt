@@ -5125,6 +5125,12 @@ class StudioViewModel(
         finishLiquify(commit = true)
     }
 
+    private fun reportSnapshotFailure() {
+        dirtySinceSave = true
+        lastSaveSucceeded = false
+        saveError.value = uiString(R.string.save_project_failed)
+    }
+
     /**
      * Writes the document in the background if it changed. [refreshList] also reloads the project list
      * (thumbnails), which autosave skips: the list is only visible on Home.
@@ -5161,13 +5167,12 @@ class StudioViewModel(
         val (snapshot, delta, versions) = try {
             prepareDocumentSave(docRef, saveTracker, onDisk = docOnDisk, savePending = saveJob?.isActive == true)
         } catch (error: Exception) {
-            dirtySinceSave = true
-            lastSaveSucceeded = false
-            saveError.value = uiString(R.string.save_project_failed)
-            return
+            return reportSnapshotFailure()
+        } catch (_: OutOfMemoryError) {
+            return reportSnapshotFailure()
         }
         val dir = store.dirFor(docRef.id)
-        val thumbNeeded = withThumbnail || !ProjectIO.thumbnailFile(dir).isFile
+        var thumbNeeded = withThumbnail || !ProjectIO.thumbnailFile(dir).isFile
         val previous = saveJob
         saveJob = viewModelScope.launch {
             previous?.join()
@@ -5175,15 +5180,25 @@ class StudioViewModel(
                 withContext(Dispatchers.IO) {
                     ioLock.withLock {
                         if (delta != null) {
-                            ProjectIO.saveDelta(
-                                snapshot,
-                                dir,
-                                delta,
-                                thumbnail = if (thumbNeeded) { written -> renderThumbnailPng(written) } else null,
-                            )
+                            if (thumbNeeded) {
+                                try {
+                                    ProjectIO.saveDelta(snapshot, dir, delta, ::renderThumbnailPng)
+                                } catch (_: OutOfMemoryError) {
+                                    // Loading and flattening the staged document can require a second canvas.
+                                    thumbNeeded = false
+                                    ProjectIO.saveDelta(snapshot, dir, delta)
+                                }
+                            } else {
+                                ProjectIO.saveDelta(snapshot, dir, delta)
+                            }
                         } else {
                             val thumbnail = if (thumbNeeded) {
-                                renderThumbnailPng(snapshot)
+                                try {
+                                    renderThumbnailPng(snapshot)
+                                } catch (_: OutOfMemoryError) {
+                                    thumbNeeded = false
+                                    null
+                                }
                             } else {
                                 ProjectIO.thumbnailFile(dir).takeIf { it.isFile }?.readBytes()
                             }
