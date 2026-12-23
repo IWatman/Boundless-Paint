@@ -50,6 +50,7 @@ data class StrokeOptions(
     val clip: MaskGrid? = null,
     /** The interactive canvas schedules watercolor previews on its own frame clock. */
     val frameWatercolor: Boolean = false,
+    val adaptiveStabilization: Boolean = false,
 )
 
 /** What a stroke edits. */

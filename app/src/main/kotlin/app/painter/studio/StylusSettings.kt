@@ -20,6 +20,8 @@ data class StylusSettings(
     val secondaryAction: PenAction = PenAction.UNDO,
     val fingerWithStylus: FingerWithStylus = FingerWithStylus.NAVIGATE_ONLY,
     val palm: PalmRejection = PalmRejection.STYLUS_ONLY,
+    val adaptiveStabilization: Boolean = false,
+    val predictTip: Boolean = true,
 ) {
     /** Pressure curve of [curvePreset], see [CurvePreset.curve]. */
     val curve: Curve get() = curvePreset.curve()

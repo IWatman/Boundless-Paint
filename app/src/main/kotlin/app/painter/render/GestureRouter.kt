@@ -229,7 +229,7 @@ class GestureRouter(private val view: View, private val host: Host) {
         // Hover and button events arrive here too (CanvasView.onPenInAir); the predictor
         // only takes the touch stream.
         val touch = e.actionMasked !in HOVER_OR_BUTTON
-        if (predictionEnabled && touch) predictor?.record(e)
+        if (predictionEnabled && stylusSettings.predictTip && touch) predictor?.record(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> onDown(e)
             MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(e)
@@ -401,7 +401,7 @@ class GestureRouter(private val view: View, private val host: Host) {
                     val pts = ArrayList<InputPoint>(e.historySize + 4)
                     appendSamples(e, idx, pts)
                     val current = pts.last()
-                    if (predictionEnabled && current.isStylus) {
+                    if (predictionEnabled && stylusSettings.predictTip && current.isStylus) {
                         val previous = pts.getOrNull(pts.lastIndex - 1) ?: previousPen
                         forecast(previous, current, systemPrediction(current), host.transform.zoom)?.let(pts::add)
                     }

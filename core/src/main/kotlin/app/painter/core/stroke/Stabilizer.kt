@@ -1,6 +1,7 @@
 package app.painter.core.stroke
 
 import kotlin.math.sqrt
+import kotlin.math.pow
 
 /**
  * Real-time EMA stabilizer (spec/GAPS.md «Stabilizer»).
@@ -10,7 +11,8 @@ import kotlin.math.sqrt
  * `0.5 + 0.5·α`. [end] flushes the filter toward the last raw point so the stroke reaches
  * the pen-up position.
  */
-class Stabilizer(smoothing: Float, smoothingSpeed: Float) {
+class Stabilizer(smoothing: Float, smoothingSpeed: Float, private val adaptive: Boolean = false, zoom: Float = 1f) {
+    private val screenScale = if (zoom.isFinite() && zoom > 0f) zoom else 1f
     private val baseAlpha = 1f - 0.95f * smoothing.coerceIn(0f, 100f) / 100f
     private val speedK = 0.5f * smoothingSpeed.coerceIn(0f, 100f) / 100f
 
@@ -38,12 +40,25 @@ class Stabilizer(smoothing: Float, smoothingSpeed: Float) {
         val speed = sqrt(dx * dx + dy * dy) / dt
         val a = baseAlpha / (1f + speedK * speed)
         val ap = 0.5f + 0.5f * a
-        sx += a * (p.x - sx)
-        sy += a * (p.y - sy)
+        var positionAlpha = a
+        if (adaptive && p.isStylus && prev.isStylus && baseAlpha < 1f) {
+            // Screen px/ms gives the same response at every canvas zoom. A smooth
+            // speed weight relaxes positional lag while retaining smoothingSpeed's influence.
+            val screenSpeed = speed * screenScale
+            val response = screenSpeed / (screenSpeed + 0.5f)
+            val relaxed = a + (1f - a) * response
+            positionAlpha = 1f - (1f - relaxed).pow(dt.coerceIn(1f, 64f) / DEFAULT_DT_MS)
+            val ex = (p.x - sx) * screenScale
+            val ey = (p.y - sy) * screenScale
+            val deadZone = 0.35f * (1f - response)
+            if (ex * ex + ey * ey <= deadZone * deadZone) positionAlpha = 0f
+        }
+        sx += positionAlpha * (p.x - sx)
+        sy += positionAlpha * (p.y - sy)
         sp += ap * (p.pressure - sp)
         st += ap * (p.tilt - st)
         last = p
-        lastAlpha = a
+        lastAlpha = positionAlpha
         return p.copy(x = sx, y = sy, pressure = sp, tilt = st)
     }
 

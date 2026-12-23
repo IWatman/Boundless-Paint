@@ -885,7 +885,11 @@ class StudioViewModel(
         val stages = guides.buildStages(SnapContext(screenToDoc = 1f / zoom, brushSize = s.brushSize))
         val engine = StrokeEngine(
             doc, target, brush, brushes.resources(brush), s.color, mode, ctx,
-            StrokeOptions(stages = stages, copies = copies, clip = doc.selection.coverageOrNull(), frameWatercolor = layer != null),
+            StrokeOptions(
+                stages = stages, copies = copies, clip = doc.selection.coverageOrNull(), frameWatercolor = layer != null,
+                // Vector replay must continue to use its original, document-defined smoothing.
+                adaptiveStabilization = layer != null && layer !is VectorLayer && s.stylusSettings.adaptiveStabilization,
+            ),
         )
         stroke = engine
         strokeOnMask = layer == null

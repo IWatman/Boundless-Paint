@@ -124,6 +124,13 @@ fun StylusSettingsPanel(
                 actions.setStylusSettings(settings.copy(secondaryAction = it))
             }
             HorizontalDivider()
+            SectionLabel(stringResource(R.string.stylus_tracking))
+            ToggleChip(stringResource(R.string.stylus_adaptive), settings.adaptiveStabilization) {
+                actions.setStylusSettings(settings.copy(adaptiveStabilization = !settings.adaptiveStabilization))
+            }
+            ToggleChip(stringResource(R.string.stylus_predict), settings.predictTip) {
+                actions.setStylusSettings(settings.copy(predictTip = !settings.predictTip))
+            }
             SectionLabel(stringResource(R.string.stylus_finger))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FingerWithStylus.entries.forEach { rule ->

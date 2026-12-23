@@ -332,7 +332,7 @@ class StrokeEngine(
         MaskOp.OVER, head, params.head.antialias, params.head.depth, 1f, ceiling = false, ignoreOpacity = true,
     )
 
-    private val stabilizer = Stabilizer(params.smoothing, params.smoothingSpeed)
+    private val stabilizer = Stabilizer(params.smoothing, params.smoothingSpeed, options.adaptiveStabilization, ctx.zoom)
     private val stages: List<PointStage> = buildList {
         if (params.lazyRadius > 0f) add(BrushLazyRope(params.lazyRadius, params.lazyElastic, ctx.zoom))
         addAll(options.stages)

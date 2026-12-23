@@ -18,6 +18,8 @@ class StylusSettingsCodecTest {
             secondaryAction = PenAction.BRUSH_BROWSER,
             fingerWithStylus = FingerWithStylus.DRAW,
             palm = PalmRejection.HOVER_REJECT,
+            adaptiveStabilization = true,
+            predictTip = false,
         )
         val pen = InputCalibration()
         settings.applyTo(pen)

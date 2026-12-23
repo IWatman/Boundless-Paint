@@ -87,6 +87,8 @@ internal object InputSettingsCodec {
             put(KEY_SECONDARY, s.secondaryAction.name)
             put(KEY_FINGER, s.fingerWithStylus.name)
             put(KEY_PALM, s.palm.name)
+            put(KEY_ADAPTIVE, s.adaptiveStabilization)
+            put(KEY_PREDICT, s.predictTip)
         }
         putJsonObject("devices") {
             for ((descriptor, calibration) in stored.devices) {
@@ -120,6 +122,8 @@ internal object InputSettingsCodec {
             secondaryAction = o.enum(KEY_SECONDARY, PenAction.UNDO),
             fingerWithStylus = o.enum(KEY_FINGER, FingerWithStylus.NAVIGATE_ONLY),
             palm = o.enum(KEY_PALM, PalmRejection.STYLUS_ONLY),
+            adaptiveStabilization = o.bool(KEY_ADAPTIVE) ?: false,
+            predictTip = o.bool(KEY_PREDICT) ?: true,
         )
     }
 
@@ -167,4 +171,6 @@ internal object InputSettingsCodec {
     private const val KEY_SECONDARY = "secondaryAction"
     private const val KEY_FINGER = "fingerWithStylus"
     private const val KEY_PALM = "palm"
+    private const val KEY_ADAPTIVE = "adaptiveStabilization"
+    private const val KEY_PREDICT = "predictTip"
 }

@@ -560,6 +560,9 @@
     <string name="stylus_curve_firm">Firm</string>
     <string name="stylus_primary_button">Primary button</string>
     <string name="stylus_secondary_button">Secondary button</string>
+    <string name="stylus_tracking">Pen movement</string>
+    <string name="stylus_adaptive">Adaptive smoothing</string>
+    <string name="stylus_predict">Predict pen tip</string>
     <string name="stylus_finger">Finger with the pen</string>
     <string name="stylus_finger_draw">Draw</string>
     <string name="stylus_finger_navigate">Navigate only</string>

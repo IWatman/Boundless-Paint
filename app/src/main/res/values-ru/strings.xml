@@ -560,6 +560,9 @@
     <string name="stylus_curve_firm">Жёсткая</string>
     <string name="stylus_primary_button">Основная кнопка</string>
     <string name="stylus_secondary_button">Вторая кнопка</string>
+    <string name="stylus_tracking">Движение пера</string>
+    <string name="stylus_adaptive">Адаптивное сглаживание</string>
+    <string name="stylus_predict">Прогноз движения пера</string>
     <string name="stylus_finger">Палец рядом с пером</string>
     <string name="stylus_finger_draw">Рисует</string>
     <string name="stylus_finger_navigate">Только навигация</string>
