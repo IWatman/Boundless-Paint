@@ -293,14 +293,20 @@ internal class CanvasRenderer(
         }
     }
 
+    // Moved with the same drain as the preview, including when several moves coalesce.
+    private var queuedEvent = -1L
+    private var drawnEvent = -1L
+
     fun postPreview(
         layer: String,
         uploads: List<TileUpload>,
         wet: Boolean = false,
         tip: WetTip? = null,
         trail: List<WetTip> = emptyList(),
+        eventMs: Long = -1L,
     ) {
         synchronized(opsLock) {
+            if (PaintMetrics.enabled && eventMs >= 0) queuedEvent = eventMs
             val tail = ops.lastOrNull() as? PreviewFrame
             val frame = if (tail != null && tail.layer == layer && tail.wet == wet) tail else {
                 PreviewFrame(layer, wet).also { ops.add(it) }
@@ -349,7 +355,7 @@ internal class CanvasRenderer(
         scene = null
         initGl()
         if (contextCount > 1) {
-            synchronized(opsLock) { ops.clear() }
+            synchronized(opsLock) { ops.clear(); queuedEvent = -1L }
             callbacks.onContextLost()
         }
     }
@@ -371,6 +377,8 @@ internal class CanvasRenderer(
     private fun drawFrame() {
         visibleTiles = 0
         synchronized(opsLock) {
+            drawnEvent = queuedEvent
+            queuedEvent = -1L
             opsDrain.addAll(ops)
             ops.clear()
         }
@@ -420,6 +428,11 @@ internal class CanvasRenderer(
         clearScreen()
         if (!visible) return
         if (useOverview) drawOverview() else drawTiles(tx0, ty0, tx1, ty1)
+        if (drawnEvent >= 0 && PaintMetrics.enabled) {
+            val submitted = System.nanoTime()
+            PaintMetrics.submitted(drawnEvent, android.os.SystemClock.uptimeMillis())
+            Log.d("PaintFrame", "eventMs=$drawnEvent submitNs=$submitted")
+        }
     }
 
     /** Composites the visible tiles that are missing from the cache or changed since the last frame. */

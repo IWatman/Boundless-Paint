@@ -90,7 +90,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         engine.enableWetWorker(executor, pool::obtainWet, pool::release)
     }
 
-    fun showWatercolor(engine: StrokeEngine, full: Boolean = false): Boolean {
+    fun showWatercolor(engine: StrokeEngine, full: Boolean = false, eventMs: Long = -1L): Boolean {
         val id = previewLayerId ?: return false
         wetEngine = engine
         val uploads = ArrayList<TileUpload>()
@@ -104,7 +104,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
                 val trail = engine.wetTrail(now)
                 if (uploads.isNotEmpty() || trail.isNotEmpty() || lastTipVisible) {
                     lastTipVisible = trail.isNotEmpty()
-                    renderer.postPreview(id, uploads, wet = true, trail = trail)
+                    renderer.postPreview(id, uploads, wet = true, trail = trail, eventMs = eventMs)
                     requestRender()
                 }
                 return more || engine.needsWetAnimation
@@ -126,7 +126,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         val tip = engine.takeWetTip()
         if (uploads.isNotEmpty() || tip != null || lastTipVisible) {
             lastTipVisible = tip != null
-            renderer.postPreview(id, uploads, wet = true, tip = tip)
+            renderer.postPreview(id, uploads, wet = true, tip = tip, eventMs = eventMs)
             requestRender()
         }
         return more || engine.tipNeedsRefresh
@@ -237,7 +237,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
      * processed tiles are uploaded (§1.7 wet edges/adhesion) together with the eight neighbours of every key,
      * because the wet edge blur of a tile reads the buffer ring around it.
      */
-    fun invalidateStroke(keys: Collection<TileKey>) {
+    fun invalidateStroke(keys: Collection<TileKey>, eventMs: Long = -1L) {
         val buffer = previewBuffer ?: return
         val id = previewLayerId ?: return
         val source = previewSource
@@ -254,7 +254,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
             }
         }
         if (uploads.isEmpty()) return
-        renderer.postPreview(id, uploads)
+        renderer.postPreview(id, uploads, eventMs = eventMs)
         requestRender()
     }
 

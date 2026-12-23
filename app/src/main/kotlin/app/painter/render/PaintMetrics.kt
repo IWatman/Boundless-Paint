@@ -6,6 +6,12 @@ import java.util.Locale
 internal object PaintMetrics {
     @Volatile var enabled = false
     private val lock = Any()
+    private val latency = InputLatency()
+
+    fun submitted(event: Long, now: Long) {
+        if (enabled) synchronized(lock) { latency.record(event, now) }
+    }
+
     private var started = System.nanoTime()
     private var inputs = 0L
     private var inputNanos = 0L
@@ -50,6 +56,7 @@ internal object PaintMetrics {
 
     fun reset() = synchronized(lock) {
         clearWindow(System.nanoTime())
+        latency.reset()
         queue = 0
         tiles = 0
     }
@@ -70,7 +77,8 @@ internal object PaintMetrics {
                 runtime.maxMemory() / 1048576.0,
             )
             clearWindow(now)
-            result
+            val stats = latency.summary()
+            if (stats.isEmpty()) result else "$result\nGL $stats"
         }
     }
 

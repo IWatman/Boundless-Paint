@@ -826,6 +826,7 @@ class StudioViewModel(
         // the previous mode comes back in onStrokeEnd/onStrokeCancel, also when the stroke is dropped.
         if (penEraser) enterPenEraserMode()
         val params = currentParams()
+        wetEventMs = -1L
         val nextWet = !penEraser && _state.value.mode == BrushModeUi.PAINT && _state.value.tool != ToolUi.CLONE &&
             params.special is WatercolorParams && !params.buildup && params.paint.mixIn == 0f && params.paint.dilution == 0f
         if (!nextWet) publishDrying()
@@ -913,8 +914,8 @@ class StudioViewModel(
             )
             if (engine.frameWatercolor) {
                 // Submit the first contact immediately. Further updates are paced by display frames.
-                if (!engine.hasWetWorker || canvas?.showWatercolor(engine) == true) scheduleStrokeFrame()
-            } else canvas?.invalidateStroke(engine.takeDirty())
+                if (!engine.hasWetWorker || canvas?.showWatercolor(engine, eventMs = p.timeMs) == true) scheduleStrokeFrame()
+            } else canvas?.invalidateStroke(engine.takeDirty(), p.timeMs)
         }
     }
 
@@ -944,13 +945,15 @@ class StudioViewModel(
         var rasterTotalNs = 0L
     }
     private var strokeTiming: BrushTiming? = null
+    private var wetEventMs = -1L
     private var strokeFramePosted = false
     private val strokeFrame = Runnable {
         strokeFramePosted = false
         val engine = stroke ?: return@Runnable
         if (engine.frameWatercolor) {
             try {
-                val more = canvas?.showWatercolor(engine) == true
+                val more = canvas?.showWatercolor(engine, eventMs = wetEventMs) == true
+                wetEventMs = -1L
                 if (more) scheduleStrokeFrame()
             } catch (_: OutOfMemoryError) {
                 failStroke(engine)
@@ -1004,7 +1007,9 @@ class StudioViewModel(
             engine.add(points)
             val rasterEnd = if (timing != null || measure) System.nanoTime() else 0L
             if (measure) PaintMetrics.brush(rasterEnd - start)
-            if (preview) flushStroke(engine)
+            val eventMs = if (measure) points.lastOrNull { !it.predicted }?.timeMs ?: -1L else -1L
+            if (engine.frameWatercolor) wetEventMs = eventMs
+            if (preview) flushStroke(engine, eventMs)
             if (timing != null) {
                 timing.batches++
                 val raster = rasterEnd - start
@@ -1172,11 +1177,11 @@ class StudioViewModel(
         strokeTiming = null
     }
 
-    private fun flushStroke(engine: StrokeEngine) {
+    private fun flushStroke(engine: StrokeEngine, eventMs: Long) {
         if (strokeOnMask) return
         val dirty = engine.takeDirty()
         if (dirty.isEmpty()) return
-        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty)
+        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty, eventMs)
     }
 
     override fun onUndoGesture() = undo()
