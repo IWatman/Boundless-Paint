@@ -2,6 +2,7 @@ package app.painter.studio
 
 import android.app.Application
 import app.painter.render.CanvasView
+import app.painter.render.PaintMetrics
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.os.SystemClock
@@ -73,10 +74,13 @@ class StudioRegressionTest {
 
     @After
     fun closeModel() {
-        awaitSave()
-        instrumentation.runOnMainSync { models.clear() }
-        instrumentation.waitForIdleSync()
-        root.deleteRecursively()
+        try {
+            awaitSave()
+        } finally {
+            instrumentation.runOnMainSync { models.clear() }
+            instrumentation.waitForIdleSync()
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -675,6 +679,113 @@ class StudioRegressionTest {
                     assertPaint(states[i])
                     assertFilterMatchesFull()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun mixedWetAndNormalStrokesSoakThroughHistoryAndSave() = runBlocking {
+        val batches = InstrumentationRegistry.getArguments().getString("soakBatches")
+            ?.let { requireNotNull(it.toIntOrNull()) { "soakBatches must be an integer" } }
+            ?: 2
+        require(batches in 1..100) { "soakBatches must be between 1 and 100" }
+        val started = SystemClock.elapsedRealtime()
+        fun compare(expected: TileGrid, actual: TileGrid, label: String) {
+            assertEquals("$label tile index", expected.keys(), actual.keys())
+            for (key in expected.keys()) assertTrue("$label tile $key",
+                expected.get(key)!!.contentEquals(actual.get(key)!!))
+        }
+        withTimeout(20_000) { vm.state.first { it.brushCategories.isNotEmpty() } }
+        val scenario = androidx.test.core.app.ActivityScenario.launch(app.painter.MainActivity::class.java)
+        val metricsBefore = PaintMetrics.enabled
+        var attached: CanvasView? = null
+        try {
+            scenario.onActivity { activity ->
+                val view = CanvasView(activity)
+                activity.setContentView(view)
+                vm.attachCanvas(view)
+                attached = view
+            }
+            instrumentation.waitForIdleSync()
+            PaintMetrics.enabled = true
+            PaintMetrics.reset()
+            repeat(batches) { batch ->
+                val batchStarted = SystemClock.elapsedRealtime()
+                val saved = withContext(Dispatchers.Main) {
+                    withTimeout(60_000) { vm.awaitPendingPaint() }
+                    val states = mutableListOf(document().activeRaster!!.pixels.copy())
+                    repeat(8) { stroke ->
+                        val brush = if (stroke % 2 == 0) "watercolor.wet_wash" else "markers.round"
+                        vm.selectBrush(brush)
+                        assertEquals(brush, vm.state.value.currentBrushId)
+                        vm.setBrushSize(8f + stroke % 3)
+                        val hue = (batch * 8 + stroke) % 3
+                        vm.setColor(when (hue) {
+                            0 -> Rgba(0.8f, 0.1f, 0.2f)
+                            1 -> Rgba(0.1f, 0.6f, 0.2f)
+                            else -> Rgba(0.15f, 0.2f, 0.8f)
+                        }, commit = true)
+                        val y = 6f + (stroke * 7 + batch * 3) % 52
+                        vm.onStrokeBegin(InputPoint(8f, y, timeMs = SystemClock.uptimeMillis(), isStylus = true))
+                        for (point in 1..10) {
+                            kotlinx.coroutines.delay(8L)
+                            vm.onStrokeMove(listOf(InputPoint(8f + point * 4.5f, y,
+                                timeMs = SystemClock.uptimeMillis(), isStylus = true)))
+                        }
+                        vm.onStrokeEnd()
+                        withTimeout(60_000) { vm.awaitPendingPaint() }
+                        val pixels = document().activeRaster!!.pixels
+                        val previous = states.last()
+                        assertTrue("batch $batch stroke $stroke did not change pixels", pixels.keys().any { key ->
+                            previous.get(key)?.contentEquals(pixels.get(key)!!) != true
+                        })
+                        states.add(pixels.copy())
+                    }
+                    repeat(2) { cycle ->
+                        for (index in 7 downTo 0) {
+                            assertTrue("batch $batch undo $index is unavailable", vm.state.value.canUndo)
+                            vm.undo()
+                            withTimeout(60_000) { vm.awaitPendingPaint() }
+                            compare(states[index], document().activeRaster!!.pixels,
+                                "batch $batch cycle $cycle undo $index")
+                        }
+                        for (index in 1..8) {
+                            assertTrue("batch $batch redo $index is unavailable", vm.state.value.canRedo)
+                            vm.redo()
+                            withTimeout(60_000) { vm.awaitPendingPaint() }
+                            compare(states[index], document().activeRaster!!.pixels,
+                                "batch $batch cycle $cycle redo $index")
+                        }
+                    }
+                    vm.save()
+                    document().id to states.last()
+                }
+                awaitSave()
+                assertNull("Save failed in batch $batch", vm.saveError.value)
+                val loaded = withContext(Dispatchers.IO) {
+                    ProjectIO.load(File(root, "files/projects/${saved.first}"))
+                }
+                assertEquals(saved.first, loaded.id)
+                compare(saved.second, loaded.activeRaster!!.pixels, "batch $batch persisted pixels")
+                val runtime = Runtime.getRuntime()
+                val latency = PaintMetrics.snapshot().substringAfter("GL latency ", "pending")
+                android.util.Log.i("PainterSoak", "batch=${batch + 1}/$batches strokes=${(batch + 1) * 8} " +
+                    "batchMs=${SystemClock.elapsedRealtime() - batchStarted} " +
+                    "elapsedMs=${SystemClock.elapsedRealtime() - started} " +
+                    "javaHeapBytes=${runtime.totalMemory() - runtime.freeMemory()} " +
+                    "nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()} GL=$latency")
+            }
+            assertTrue("No preview reached the GL renderer", "GL latency" in PaintMetrics.snapshot())
+        } finally {
+            PaintMetrics.enabled = metricsBefore
+            PaintMetrics.reset()
+            try {
+                withContext(Dispatchers.Main) {
+                    attached?.let { vm.detachCanvas(it) }
+                    withTimeout(60_000) { vm.awaitPendingPaint() }
+                }
+            } finally {
+                scenario.close()
             }
         }
     }
