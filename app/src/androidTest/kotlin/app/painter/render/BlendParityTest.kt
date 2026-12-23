@@ -511,6 +511,63 @@ class BlendParityTest {
     }
 
     @Test
+    fun ordinaryPreviewChangesResolutionFullHalfFullOnTheSameTile() {
+        GlHarness().use { gl ->
+            val pool = StagingPool()
+            val renderer = CanvasRenderer(pool, object : CanvasRenderer.Callbacks {
+                override fun onContextLost() = Unit
+                override fun requestRender() = Unit
+            })
+            renderer.onSurfaceCreated(null, null)
+            renderer.onSurfaceChanged(null, 1, 1)
+            val doc = Document.create(256, 256)
+            val sync = DocumentSync(pool)
+            sync.reset(doc)
+            renderer.resetDocument(256, 256)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            renderer.setView(ViewTransform().apply {
+                placeDocPoint(128.5f, 128.5f, 0.5f, 0.5f, 1f, 0f)
+            })
+            val id = doc.activeId!!
+            renderer.applyPreview(id, false, 1f, true, emptyList(), longArrayOf())
+            fun sample(label: String, expected: IntArray) {
+                renderer.onDrawFrame(null)
+                val bytes = java.nio.ByteBuffer.allocateDirect(4)
+                GL.glReadPixels(0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, bytes)
+                gl.checkGl(label)
+                val actual = IntArray(4) { bytes.get(it).toInt() and 255 }
+                org.junit.Assert.assertArrayEquals(label, expected, actual)
+            }
+            fun upload(size: Int, channel: Int) {
+                // Both sizes contain ordinary RGBA binary16 pixels, without wet-preview packing.
+                val data = ShortArray(size * size * 4)
+                val one = app.painter.core.raster.Half.fromFloat(1f)
+                for (pixel in 0 until size * size) {
+                    data[pixel * 4 + channel] = one
+                    data[pixel * 4 + 3] = one
+                }
+                // Preserve the existing tile texture to exercise reallocation when its size changes.
+                renderer.updatePreview(listOf(TileUpload(id, 0, 0, data)), longArrayOf(0L))
+            }
+            val white = intArrayOf(255, 255, 255, 255)
+            sample("initial paper", white)
+            upload(256, 0)
+            sample("full red", intArrayOf(255, 0, 0, 255))
+            upload(128, 1)
+            sample("half green", intArrayOf(0, 255, 0, 255))
+            upload(256, 2)
+            sample("full blue", intArrayOf(0, 0, 255, 255))
+            renderer.updatePreview(listOf(TileUpload(id, 0, 0, null)), longArrayOf(0L))
+            sample("deleted preview tile", white)
+            upload(128, 0)
+            sample("half red after deletion", intArrayOf(255, 0, 0, 255))
+            renderer.applyPreview(null, false, 1f, true, emptyList(), longArrayOf())
+            sample("cancelled preview", white)
+            check(doc.activeRaster!!.pixels.keys().isEmpty()) { "Ordinary preview changed document pixels" }
+        }
+    }
+
+    @Test
     fun blendModes() {
         val (modes, cases) = blendVectors()
         check(cases.isNotEmpty() && modes.isNotEmpty()) { "blend.json has no vectors" }

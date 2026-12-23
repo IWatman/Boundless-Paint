@@ -90,15 +90,22 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         engine.enableWetWorker(executor, pool::obtainWet, pool::release, kernel)
     }
 
+    private var lastWetPack = -1L
+
     fun showWatercolor(engine: StrokeEngine, full: Boolean = false, eventMs: Long = -1L): Boolean {
         val id = previewLayerId ?: return false
         wetEngine = engine
         val uploads = ArrayList<TileUpload>()
         if (engine.hasWetWorker) {
             val now = android.os.SystemClock.uptimeMillis()
-            val more = engine.pollWetFrame(full, now) { key, data ->
-                previewSent.add(key)
-                uploads.add(TileUpload(id, key.tx, key.ty, data))
+            // Keep the tip at display cadence when the simulation falls behind.
+            val defer = !full && engine.pendingWetBatches > 3 && now - lastWetPack in 0..31
+            val more = if (defer) true else {
+                lastWetPack = now
+                engine.pollWetFrame(full, now) { key, data ->
+                    previewSent.add(key)
+                    uploads.add(TileUpload(id, key.tx, key.ty, data))
+                }
             }
             if (engine.hasWetWorker) {
                 val trail = engine.wetTrail(now)
@@ -216,6 +223,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         val dirty: LongArray
         if (replace) {
             wetEngine = null
+            lastWetPack = -1L
             val old = keysToLongs(previewSent)
             previewSent.clear()
             previewBuffer = buffer
@@ -237,7 +245,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
      * processed tiles are uploaded (§1.7 wet edges/adhesion) together with the eight neighbours of every key,
      * because the wet edge blur of a tile reads the buffer ring around it.
      */
-    fun invalidateStroke(keys: Collection<TileKey>, eventMs: Long = -1L) {
+    fun invalidateStroke(keys: Collection<TileKey>, eventMs: Long = -1L, reduced: Boolean = false) {
         val buffer = previewBuffer ?: return
         val id = previewLayerId ?: return
         val source = previewSource
@@ -247,7 +255,8 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
             if (!buffer.isInBounds(k.tx, k.ty)) continue
             val t = if (source == null) buffer.get(k) else source.invoke(k)
             if (t != null) {
-                uploads.add(TileUpload(id, k.tx, k.ty, sync.copyTile(t)))
+                val data = if (reduced) pool.obtainHalf().also { halfPreview(t, it) } else sync.copyTile(t)
+                uploads.add(TileUpload(id, k.tx, k.ty, data))
                 previewSent.add(k)
             } else if (previewSent.remove(k)) {
                 uploads.add(TileUpload(id, k.tx, k.ty, null))

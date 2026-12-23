@@ -90,10 +90,13 @@ internal class StagingPool(
 ) {
     private val free = ArrayDeque<ShortArray>()
     private val wet = ArrayDeque<ShortArray>()
+    private val half = ArrayDeque<ShortArray>()
+
+    fun obtainHalf(): ShortArray = synchronized(free) { half.removeLastOrNull() } ?: ShortArray(HALF_FLOATS)
 
     val retainedBytes: Int get() = synchronized(free) { bytesLocked() }
 
-    private fun bytesLocked() = (free.size * TILE_FLOATS + wet.size * WetPreview.SHORTS) * Short.SIZE_BYTES
+    private fun bytesLocked() = (free.size * TILE_FLOATS + half.size * HALF_FLOATS + wet.size * WetPreview.SHORTS) * Short.SIZE_BYTES
 
     fun obtainWet(): ShortArray = synchronized(free) { wet.removeLastOrNull() } ?: ShortArray(WetPreview.SHORTS)
 
@@ -101,6 +104,7 @@ internal class StagingPool(
 
     fun release(a: ShortArray) {
         val list = when (a.size) {
+            HALF_FLOATS -> half
             TILE_FLOATS -> free
             WetPreview.SHORTS -> wet
             else -> return
@@ -114,10 +118,12 @@ internal class StagingPool(
     fun clearFree() = synchronized(free) {
         free.clear()
         wet.clear()
+        half.clear()
     }
 
     companion object {
         const val TILE_FLOATS = Tile.SIZE * Tile.SIZE * 4
+        const val HALF_FLOATS = TILE_FLOATS / 4
     }
 }
 

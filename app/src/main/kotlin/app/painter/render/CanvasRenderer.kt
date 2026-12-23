@@ -228,6 +228,7 @@ internal class CanvasRenderer(
 
     private var previewWet = false
     private val previewRows = PreviewRows()
+    private val halfTiles = HashSet<Int>()
     private var previewTex = IntArray(0)
     private var dryingTex = IntArray(0)
     private var dryingLayer: String? = null
@@ -249,6 +250,7 @@ internal class CanvasRenderer(
         dryingStrength = previewStrokeStrength
         previewLayerId = null
         previewRows.clear()
+        halfTiles.clear()
         previewTex = IntArray(dryingTex.size)
     }
 
@@ -348,6 +350,7 @@ internal class CanvasRenderer(
         tipTiles.clear()
         tipMasks.clear()
         previewRows.clear()
+        halfTiles.clear()
         previewTex.fill(0)
         dryingTex = IntArray(0)
         dryingLayer = null
@@ -742,11 +745,19 @@ internal class CanvasRenderer(
             return
         }
         val wet = data.size == WetPreview.SHORTS
-        val width = if (wet) WetPreview.WIDTH else Tile.SIZE
-        val height = if (wet) WetPreview.HEIGHT else Tile.SIZE
+        val half = data.size == StagingPool.HALF_FLOATS
+        val side = if (half) Tile.SIZE / 2 else Tile.SIZE
+        val width = if (wet) WetPreview.WIDTH else side
+        val height = if (wet) WetPreview.HEIGHT else side
+        if (arr === previewTex && half != (i in halfTiles)) {
+            if (arr[i] != 0) deleteTexture(arr[i])
+            arr[i] = 0
+            previewRows.forget(i)
+            if (half) halfTiles.add(i) else halfTiles.remove(i)
+        }
         val fresh = arr[i] == 0
         if (fresh) arr[i] = createSampledTexture(width, height)
-        val band = if (!wet && arr === previewTex) previewRows.update(i, data, fresh) else null
+        val band = if (!wet && !half && arr === previewTex) previewRows.update(i, data, fresh) else null
         if (band != null && band.isEmpty()) {
             pool.release(data)
             return
@@ -1241,7 +1252,7 @@ internal class CanvasRenderer(
         GL.glBindTexture(GL.GL_TEXTURE_2D, t)
         GL.glTexStorage2D(GL.GL_TEXTURE_2D, 1, GL.GL_RGBA16F, width, height)
         setNearest()
-        if (width == WetPreview.WIDTH && height == WetPreview.HEIGHT) {
+        if (width == WetPreview.WIDTH && height == WetPreview.HEIGHT || width == Tile.SIZE / 2) {
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
         }
@@ -1295,6 +1306,7 @@ internal class CanvasRenderer(
 
     private fun clearPreviewTextures() {
         previewRows.clear()
+        halfTiles.clear()
         deleteTextures(previewTex)
     }
 

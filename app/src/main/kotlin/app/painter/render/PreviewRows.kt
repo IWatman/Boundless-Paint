@@ -29,6 +29,8 @@ internal class PreviewRows {
 
     fun occupiedRows(index: Int): IntRange? = last[index]
 
+    fun forget(index: Int) { last.remove(index) }
+
     fun clear() = last.clear()
 
     companion object {

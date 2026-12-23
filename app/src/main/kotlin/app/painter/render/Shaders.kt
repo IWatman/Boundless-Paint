@@ -226,7 +226,9 @@ void main() {
         l = paintStroke(l, strokePixel(u_dryBuf, p) * u_dryOpacity, u_dryMode, u_dryStrength);
     }
     if (u_preview != 0 && (u_brushRows.y == 0 || (p.y >= u_brushRows.x && p.y < u_brushRows.y))) {
-        vec4 b = (u_preview == 3 ? strokePixel(u_buf, p) : texelFetch(u_buf, p, 0)) * u_previewOpacity;
+        vec4 b = (u_preview == 3 ? strokePixel(u_buf, p) :
+            (textureSize(u_buf, 0).x == 128 ? textureLod(u_buf, (vec2(p) + 0.5) / 256.0, 0.0) :
+            texelFetch(u_buf, p, 0))) * u_previewOpacity;
         if (u_tipRadius > 0.0) {
             vec2 segment = u_tip.zw - u_tip.xy;
             vec2 delta = gl_FragCoord.xy - u_tip.xy;

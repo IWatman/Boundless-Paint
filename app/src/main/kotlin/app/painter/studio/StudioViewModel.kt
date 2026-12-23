@@ -166,6 +166,7 @@ import app.painter.drive.DriveRepository
 import app.painter.drive.DriveSettings
 import app.painter.drive.DriveTokenRequester
 import app.painter.render.CanvasInputListener
+import app.painter.render.PreviewQuality
 import app.painter.render.PaintMetrics
 import app.painter.render.WetCompute
 import app.painter.render.CanvasView
@@ -890,6 +891,8 @@ class StudioViewModel(
         strokeOnMask = layer == null
         val watercolor = brush.params.special is WatercolorParams
         strokeBatchAtVsync = brush.params.size >= 200f && !watercolor
+        previewQuality.reset()
+        frameBudget = (1e9 / (canvas?.display?.refreshRate ?: 60f).coerceIn(30f, 240f)).toLong()
         strokeTiming = if (BuildConfig.DEBUG && (brush.params.size >= 200f || watercolor)) {
             BrushTiming(brush.id, brush.params.size)
         } else null
@@ -948,6 +951,8 @@ class StudioViewModel(
     // A broad brush can hit the same tiles on several touch events before the display draws again.
     // Keep every real sample, but rasterize and upload those batches together once per frame.
     private val queuedStrokePoints = ArrayList<InputPoint>()
+    private val previewQuality = PreviewQuality()
+    private var frameBudget = 16_666_667L
     private var strokeBatchAtVsync = false
     private class BrushTiming(val brushId: String, val size: Float) {
         var batches = 0
@@ -1014,13 +1019,15 @@ class StudioViewModel(
         try {
             val timing = strokeTiming
             val measure = PaintMetrics.enabled
-            val start = if (timing != null || measure) System.nanoTime() else 0L
+            val adapt = preview && strokeBatchAtVsync && !strokeOnMask && !engine.directToLayer
+            val start = if (timing != null || measure || adapt) System.nanoTime() else 0L
             engine.add(points)
             val rasterEnd = if (timing != null || measure) System.nanoTime() else 0L
             if (measure) PaintMetrics.brush(rasterEnd - start)
             val eventMs = if (measure) points.lastOrNull { !it.predicted }?.timeMs ?: -1L else -1L
             if (engine.frameWatercolor) wetEventMs = eventMs
             if (preview) flushStroke(engine, eventMs)
+            if (adapt) previewQuality.observe(System.nanoTime() - start, frameBudget)
             if (timing != null) {
                 timing.batches++
                 val raster = rasterEnd - start
@@ -1192,7 +1199,7 @@ class StudioViewModel(
         if (strokeOnMask) return
         val dirty = engine.takeDirty()
         if (dirty.isEmpty()) return
-        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty, eventMs)
+        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty, eventMs, previewQuality.reduced)
     }
 
     override fun onUndoGesture() = undo()
