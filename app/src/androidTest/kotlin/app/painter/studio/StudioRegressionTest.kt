@@ -625,7 +625,8 @@ class StudioRegressionTest {
             assertEquals("markers.round", vm.state.value.currentBrushId)
             vm.setBrushSize(10f)
             val distant = filter.pixels.get(3, 0)!!
-            fun assertFilterMatchesFull() {
+            suspend fun assertFilterMatchesFull() {
+                vm.awaitPendingPaint()
                 assertSame("Unchanged filter tile was rebuilt", distant, filter.pixels.get(3, 0))
                 val expected = TileGrid(doc.width, doc.height)
                 app.painter.core.blend.Compositor.flattenInto(doc,
@@ -656,6 +657,13 @@ class StudioRegressionTest {
                 for (key in expected.keys()) assertTrue("paint tile $key",
                     expected.get(key)!!.contentEquals(paint.pixels.get(key)!!))
             }
+            // Repeat edits before the main dispatcher can publish a background result.
+            vm.undo()
+            vm.undo()
+            vm.redo()
+            vm.redo()
+            assertFilterMatchesFull()
+            assertPaint(states.last())
             repeat(2) {
                 for (i in 2 downTo 0) {
                     vm.undo()

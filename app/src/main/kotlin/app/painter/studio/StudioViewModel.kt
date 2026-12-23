@@ -311,11 +311,14 @@ class StudioViewModel(
     }
     private var drying: Drying? = null
     private var lifted: Drying? = null
-    private val paintPending get() = lifted != null || drying != null
+    private val paintPending get() = lifted != null || drying != null || liveJob != null
 
     /** For suspending callers such as project changes, leave Main free to deliver the result. */
-    private suspend fun awaitPendingPaint() {
-        while (true) (lifted ?: drying ?: return).published.await()
+    internal suspend fun awaitPendingPaint() {
+        while (true) {
+            val wet = lifted ?: drying
+            if (wet != null) wet.published.await() else (liveJob ?: return).join()
+        }
     }
 
     /** Only for commands that must synchronously observe the previous pixel revision. */
@@ -366,9 +369,15 @@ class StudioViewModel(
         if (drying == null) startLiftedDrying()
     }
 
-    private fun publishDrying() {
+    private fun publishDrying(flushFilters: Boolean = true) {
         startLiftedDrying()
         publishOne()
+        if (flushFilters && liveJob != null) {
+            val changed = liveDirty
+            discardLiveWork()
+            refreshNow(changed)
+            refreshLayers()
+        }
     }
 
     private fun publishOne() {
@@ -831,7 +840,7 @@ class StudioViewModel(
         wetEventMs = -1L
         val nextWet = !penEraser && _state.value.mode == BrushModeUi.PAINT && _state.value.tool != ToolUi.CLONE &&
             params.special is WatercolorParams && !params.buildup && params.paint.mixIn == 0f && params.paint.dilution == 0f
-        if (!nextWet) publishDrying()
+        if (!nextWet) publishDrying(flushFilters = _state.value.tool == ToolUi.CLONE || doc.activeNode is FilterLayer)
         val node = doc.activeNode ?: return
         if (!node.visible || node.effectivelyLocked) return
         val maskTarget = doc.activeTarget == EditTarget.MASK && node.mask != null
@@ -1038,7 +1047,7 @@ class StudioViewModel(
         pendingVectorStroke = null
         stroke = null
         val wet = engine.frameWatercolor && pending == null && !strokeOnMask
-        if (!wet) publishDrying()
+        if (!wet) publishDrying(flushFilters = false)
         val document = doc
         val layerId = document.activeId ?: return
         val commit = try {
@@ -5338,10 +5347,61 @@ class StudioViewModel(
         }
     }
 
-    private fun refreshFilterLayers(patch: ChangedTiles? = null) {
-        if (doc.root.children.none { it is FilterLayer && it.visible }) return
-        val changed = patch?.changedKeys()
+    // Only the most recent snapshot may publish. Every uncommitted region is carried
+    // forward, including when a second stroke overtakes a slow filter pass.
+    private val liveDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private var liveJob: Job? = null
+    private var liveDirty: Set<TileKey> = emptySet()
+
+    private fun discardLiveWork() {
+        liveJob?.cancel()
+        liveJob = null
+        liveDirty = emptySet()
+    }
+
+    private fun refreshNow(changed: Set<TileKey>?) {
         LiveFilterRefresh.refresh(doc, changed, STROKE_THREADS) { id, keys -> canvas?.invalidate(id, keys) }
+    }
+
+    private fun refreshFilterLayers(patch: ChangedTiles? = null) {
+        val changed = patch?.let { liveDirty + it.changedKeys() }
+        discardLiveWork()
+        if (doc.root.children.none { it is FilterLayer && it.visible }) return
+        val source = doc
+        val work = if (changed == null) null else try {
+            LiveFilterWork.prepare(source, changed, STROKE_THREADS)
+        } catch (_: OutOfMemoryError) {
+            TilePool.shared.clearFree()
+            null
+        }
+        if (work == null || changed == null) return refreshNow(changed)
+        liveDirty = changed
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                withContext(liveDispatcher) { work.compute() }
+                if (doc === source && isActive && liveJob === coroutineContext[Job]) {
+                    liveJob = null
+                    liveDirty = emptySet()
+                    work.publish(source) { id, keys -> canvas?.invalidate(id, keys) }
+                    refreshLayers()
+                }
+            } catch (_: OutOfMemoryError) {
+                TilePool.shared.clearFree()
+                if (doc === source && isActive && liveJob === coroutineContext[Job]) {
+                    liveJob = null
+                    liveDirty = emptySet()
+                    refreshNow(changed)
+                    refreshLayers()
+                }
+            } finally {
+                if (liveJob === coroutineContext[Job]) {
+                    liveJob = null
+                    liveDirty = emptySet()
+                }
+            }
+        }
+        liveJob = job
+        job.start()
     }
 
     override fun setLiquifySize(size: Float) {
@@ -5725,6 +5785,7 @@ class StudioViewModel(
         timelapseJob?.cancel()
         timelapseJob = viewModelScope.launch {
             if (wait > 0) delay(wait)
+            awaitPendingPaint()
             val store = timelapseStore ?: return@launch
             // Copy on the main thread, encode off it: the document must not change under the encoder.
             val snapshot = snapshotDocument(doc, pixels = true)

@@ -6,9 +6,57 @@ import app.painter.core.raster.TileGrid
 import app.painter.core.raster.TileKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LiveFilterRefreshTest {
+    private fun fillCache(filter: FilterLayer) {
+        val grid = filter.pixels
+        for (y in 0 until grid.tilesY) for (x in 0 until grid.tilesX) grid.getOrCreate(x, y)
+    }
+
+    @Test fun sourceKeysIncludeReadHaloAndStackedDependencies() {
+        val doc = Document.create(1031, 1031)
+        fillCache(add(doc, BlurParams(radius = 4f)))
+        val changed = setOf(TileKey(0, 0))
+        fun square(end: Int) = buildSet {
+            for (y in 0..end) for (x in 0..end) add(TileKey(x, y))
+        }
+        assertEquals(square(2), LiveFilterRefresh.sourceKeys(doc, changed))
+        fillCache(add(doc, SharpenParams(radius = 3f)))
+        assertEquals(square(3), LiveFilterRefresh.sourceKeys(doc, changed))
+    }
+
+    @Test fun sourceKeysIgnoreHiddenFiltersAndPreserveChangedKeys() {
+        val doc = Document.create(1031, 1031)
+        add(doc, TwirlParams()).visible = false
+        assertNull(LiveFilterRefresh.sourceKeys(doc, emptySet()))
+        fillCache(add(doc, BlurParams(radius = 0f)))
+        val changed = setOf(TileKey(4, 4), TileKey(0, 0))
+        assertEquals(changed, LiveFilterRefresh.sourceKeys(doc, changed))
+        assertEquals(emptySet(), LiveFilterRefresh.sourceKeys(doc, emptySet()))
+    }
+
+    @Test fun sourceKeysFallBackForIncompleteGlobalHiddenPaperAndFullTargets() {
+        val doc = Document.create(1031, 1031)
+        val changed = setOf(TileKey(0, 0))
+        assertNull(LiveFilterRefresh.sourceKeys(doc, changed))
+        val layer = add(doc, BlurParams(radius = 4f))
+        assertNull(LiveFilterRefresh.sourceKeys(doc, changed))
+        fillCache(layer)
+        assertTrue(LiveFilterRefresh.sourceKeys(doc, changed) != null)
+        doc.paper.visible = false
+        assertNull(LiveFilterRefresh.sourceKeys(doc, changed))
+        doc.paper.visible = true
+        layer.params = TwirlParams()
+        assertNull(LiveFilterRefresh.sourceKeys(doc, changed))
+        layer.params = BlurParams(radius = 4f)
+        assertNull(LiveFilterRefresh.sourceKeys(doc, layer.pixels.keys().toSet()))
+        // A later global filter also forces the whole chain to use a full snapshot.
+        add(doc, TwirlParams())
+        assertNull(LiveFilterRefresh.sourceKeys(doc, changed))
+    }
+
     private fun add(doc: Document, params: FilterParams): FilterLayer =
         FilterLayer("filter-${doc.root.children.size}", "Filter", params,
             TileGrid(doc.width, doc.height)).also { doc.root.add(it) }
