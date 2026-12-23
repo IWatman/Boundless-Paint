@@ -245,7 +245,10 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
      * processed tiles are uploaded (§1.7 wet edges/adhesion) together with the eight neighbours of every key,
      * because the wet edge blur of a tile reads the buffer ring around it.
      */
-    fun invalidateStroke(keys: Collection<TileKey>, eventMs: Long = -1L, reduced: Boolean = false) {
+    fun invalidateStroke(
+        keys: Collection<TileKey>, eventMs: Long = -1L, reduced: Boolean = false,
+        forecast: app.painter.core.stroke.WetTip? = null,
+    ) {
         val buffer = previewBuffer ?: return
         val id = previewLayerId ?: return
         val source = previewSource
@@ -261,8 +264,19 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
                 uploads.add(TileUpload(id, k.tx, k.ty, null))
             }
         }
-        if (uploads.isEmpty()) return
-        renderer.postPreview(id, uploads, eventMs = eventMs)
+        if (uploads.isEmpty() && forecast == null && !forecastVisible) return
+        if (forecastVisible) removeCallbacks(expireForecast)
+        forecastVisible = forecast != null
+        renderer.postPreview(id, uploads, tip = forecast, eventMs = eventMs)
+        if (forecastVisible) postDelayed(expireForecast, 24L)
+        requestRender()
+    }
+
+    private var forecastVisible = false
+    private val expireForecast = Runnable {
+        forecastVisible = false
+        val id = previewLayerId ?: return@Runnable
+        renderer.postPreview(id, emptyList())
         requestRender()
     }
 
@@ -364,6 +378,8 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     }
 
     private fun clearPreviewState() {
+        removeCallbacks(expireForecast)
+        forecastVisible = false
         lastTipVisible = false
         wetEngine = null
         previewLayerId = null

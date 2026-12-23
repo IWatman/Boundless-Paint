@@ -291,7 +291,7 @@ internal class CanvasRenderer(
                 renderer.uploadTile(renderer.previewTex, upload)
                 renderer.markDirty(key)
             }
-            if (wet) renderer.moveTips(trail)
+            renderer.moveTips(trail)
         }
     }
 

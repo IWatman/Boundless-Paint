@@ -499,6 +499,25 @@ class StrokeEngine(
         return wet.pendingPreview
     }
 
+    /** Optional visual extension only. Never feed this endpoint into the dab pipeline. */
+    fun predictedTip(real: InputPoint, ahead: InputPoint): WetTip? {
+        if (!active || !real.isStylus || real.predicted || !ahead.predicted ||
+            ahead.timeMs - real.timeMs !in 1L..16L || directToLayer || layer == null || inert ||
+            mode != StrokeMode.PAINT || options.clip != null || stages.isNotEmpty() ||
+            options.copies.transforms.isNotEmpty() || params.head.source != HeadSource.ROUND ||
+            params.special != null || params.texture != null || params.smoothing > 20f ||
+            params.smoothingSpeed > 0f || params.taperStart > 0f || params.taperEnd > 0f
+        ) return null
+        val radius = params.sizeAt(real.pressure) * 0.5f
+        val dx = ahead.x - real.x
+        val dy = ahead.y - real.y
+        val len = kotlin.math.hypot(dx, dy)
+        if (len <= 0f || !len.isFinite() || radius <= 0f || !radius.isFinite()) return null
+        val scale = min(1f, min(12f / ctx.zoom.coerceAtLeast(0.01f), radius) / len)
+        return WetTip(real.x, real.y, real.x + dx * scale, real.y + dy * scale,
+            radius.coerceAtMost(512f), color.copy(a = color.a * params.flowAt(real.pressure)))
+    }
+
     /** Feeds new input points; predicted points are skipped. */
     fun add(points: List<InputPoint>) {
         if (!active) return

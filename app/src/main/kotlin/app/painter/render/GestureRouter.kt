@@ -101,6 +101,7 @@ class GestureRouter(private val view: View, private val host: Host) {
     private val downX = FloatArray(MAX_IDS)
     private val downY = FloatArray(MAX_IDS)
 
+    private var previousPen: InputPoint? = null
     private var strokeId = -1
     /** `InputDevice.descriptor` of the device that started the current stroke, see [CanvasInputListener]. */
     private var strokeDescriptor = CanvasInputListener.DEVICE_DEFAULT
@@ -288,6 +289,7 @@ class GestureRouter(private val view: View, private val host: Host) {
         gestureStart = e.eventTime
         maxPointers = 1
         recordDown(e, 0)
+        previousPen = null
         strokeId = e.getPointerId(0)
         strokeDescriptor = e.device?.descriptor ?: CanvasInputListener.DEVICE_DEFAULT
         strokeStart = e.eventTime
@@ -331,7 +333,9 @@ class GestureRouter(private val view: View, private val host: Host) {
             state = State.STROKE
             // The back of the pen and a button assigned to erase both draw in Erase for this stroke only.
             val erase = PenButtons.isEraserEnd(tool) || action == PenAction.ERASE
-            host.listener?.onStrokeBegin(point(e, 0, -1, false), strokeDescriptor, erase)
+            val first = point(e, 0, -1, false)
+            previousPen = first
+            host.listener?.onStrokeBegin(first, strokeDescriptor, erase)
         }
     }
 
@@ -396,7 +400,12 @@ class GestureRouter(private val view: View, private val host: Host) {
                     strokeMaxMove = max(strokeMaxMove, movedFromDown(e, idx))
                     val pts = ArrayList<InputPoint>(e.historySize + 4)
                     appendSamples(e, idx, pts)
-                    if (predictionEnabled) appendPredicted(pts)
+                    val current = pts.last()
+                    if (predictionEnabled && current.isStylus) {
+                        val previous = pts.getOrNull(pts.lastIndex - 1) ?: previousPen
+                        forecast(previous, current, systemPrediction(current), host.transform.zoom)?.let(pts::add)
+                    }
+                    previousPen = current
                     host.listener?.onStrokeMove(pts)
                 }
                 if (extraId >= 0 && extraValid) {
@@ -718,12 +727,15 @@ class GestureRouter(private val view: View, private val host: Host) {
         out.add(point(e, idx, -1, predicted))
     }
 
-    private fun appendPredicted(out: MutableList<InputPoint>) {
-        val pe = predictor?.predict() ?: return
+    private fun systemPrediction(current: InputPoint): InputPoint? {
+        val pe = predictor?.predict() ?: return null
         try {
-            var idx = pe.findPointerIndex(strokeId)
-            if (idx < 0) idx = 0
-            if (pe.pointerCount > idx) appendSamples(pe, idx, out, predicted = true)
+            val idx = pe.findPointerIndex(strokeId)
+            if (idx < 0) return null
+            for (i in 0 until pe.historySize) {
+                if (pe.getHistoricalEventTime(i) > current.timeMs) return point(pe, idx, i, true)
+            }
+            return point(pe, idx, -1, true)
         } finally {
             pe.recycle()
         }

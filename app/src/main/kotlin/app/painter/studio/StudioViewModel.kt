@@ -999,7 +999,8 @@ class StudioViewModel(
             renderStrokePoints(engine, points, preview = false)
             if (stroke === engine) scheduleStrokeFrame()
         } else if (view != null && strokeBatchAtVsync && !strokeOnMask) {
-            for (point in points) if (!point.predicted) queuedStrokePoints.add(point)
+            if (queuedStrokePoints.lastOrNull()?.predicted == true) queuedStrokePoints.removeAt(queuedStrokePoints.lastIndex)
+            queuedStrokePoints.addAll(points)
             if (queuedStrokePoints.isNotEmpty()) scheduleStrokeFrame()
         } else {
             drainStrokePoints(engine)
@@ -1026,7 +1027,11 @@ class StudioViewModel(
             if (measure) PaintMetrics.brush(rasterEnd - start)
             val eventMs = if (measure) points.lastOrNull { !it.predicted }?.timeMs ?: -1L else -1L
             if (engine.frameWatercolor) wetEventMs = eventMs
-            if (preview) flushStroke(engine, eventMs)
+            if (preview) {
+                val ahead = points.lastOrNull()?.takeIf { it.predicted }
+                val tip = if (ahead != null) points.lastOrNull { !it.predicted }?.let { engine.predictedTip(it, ahead) } else null
+                flushStroke(engine, eventMs, tip)
+            }
             if (adapt) previewQuality.observe(System.nanoTime() - start, frameBudget)
             if (timing != null) {
                 timing.batches++
@@ -1195,11 +1200,11 @@ class StudioViewModel(
         strokeTiming = null
     }
 
-    private fun flushStroke(engine: StrokeEngine, eventMs: Long) {
+    private fun flushStroke(engine: StrokeEngine, eventMs: Long, tip: app.painter.core.stroke.WetTip?) {
         if (strokeOnMask) return
         val dirty = engine.takeDirty()
-        if (dirty.isEmpty()) return
-        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty, eventMs, previewQuality.reduced)
+        if (dirty.isEmpty() && tip == null) return
+        if (engine.directToLayer) canvas?.invalidate(doc.activeId, dirty) else canvas?.invalidateStroke(dirty, eventMs, previewQuality.reduced, tip)
     }
 
     override fun onUndoGesture() = undo()

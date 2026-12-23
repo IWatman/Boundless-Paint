@@ -19,6 +19,28 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
 class StrokeTest {
+    @Test fun speculativeTipNeverEntersStrokeOrHistory() {
+        val real = InputPoint(250f, 60f, timeMs = 10L, isStylus = true)
+        val ahead = real.copy(x = 320f, timeMs = 16L, predicted = true)
+        fun paint(predict: Boolean): TileGrid {
+            val doc = Document.create(512, 128)
+            val brush = StrokeEngine(doc, doc.activeId!!, BrushParams(size = 32f), Rgba.BLACK, StrokeMode.PAINT)
+            brush.begin(real.copy(x = 200f, timeMs = 0))
+            brush.add(if (predict) listOf(real, ahead) else listOf(real))
+            if (predict) {
+                val tip = assertNotNull(brush.predictedTip(real, ahead))
+                assertEquals(262f, tip.x)
+                assertNull(brush.predictedTip(real, ahead.copy(timeMs = 30)))
+            }
+            assertNotNull(brush.end())
+            return doc.activeRaster!!.pixels
+        }
+        val cpu = paint(false)
+        val predicted = paint(true)
+        assertEquals(cpu.keys(), predicted.keys())
+        for (k in cpu.keys()) assertTrue(cpu.get(k)!!.contentEquals(predicted.get(k)!!))
+    }
+
     private fun line(x0: Float, x1: Float, y: Float, step: Float): List<InputPoint> {
         val out = ArrayList<InputPoint>()
         var x = x0
