@@ -260,6 +260,32 @@ private fun StrokeTab(params: BrushParams, actions: StudioActions) {
         onChange = { actions.updateEditor(params.copy(smoothing = it)) },
     )
     ParamSlider(
+        label = stringResource(R.string.brush_editor_speed_smoothing),
+        value = params.smoothingSpeed,
+        range = 0f..100f,
+        format = { formatSliderValue(it, 1f, 0) },
+        step = 1f,
+        onChange = { actions.updateEditor(params.copy(smoothingSpeed = it)) },
+    )
+    ParamSlider(
+        label = stringResource(R.string.brush_editor_pressure_floor),
+        value = params.pressureToSize.min.coerceIn(0f, 1f),
+        range = 0f..1f,
+        format = { formatSliderValue(it, 100f, 0) },
+        unit = "%",
+        step = 0.01f,
+        onChange = { actions.updateEditor(params.copy(pressureToSize = params.pressureToSize.copy(min = it))) },
+    )
+    ParamSlider(
+        label = stringResource(R.string.brush_editor_tilt_offset),
+        value = params.tiltOffset.coerceIn(-1f, 1f),
+        range = -1f..1f,
+        format = { formatSliderValue(it, 100f, 0) },
+        unit = "%",
+        step = 0.01f,
+        onChange = { actions.updateEditor(params.copy(tiltOffset = it)) },
+    )
+    ParamSlider(
         label = stringResource(R.string.brush_editor_taper_start),
         value = params.taperStart,
         range = 0f..200f,

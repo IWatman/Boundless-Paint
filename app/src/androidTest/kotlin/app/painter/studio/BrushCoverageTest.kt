@@ -1,23 +1,22 @@
 package app.painter.studio
 
-import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.painter.core.color.Rgba
 import app.painter.core.doc.Document
-import app.painter.core.stroke.BrushResources
 import app.painter.core.stroke.InputPoint
 import app.painter.core.stroke.StrokeContext
 import app.painter.core.stroke.StrokeEngine
 import app.painter.core.stroke.StrokeMode
 import app.painter.core.stroke.StrokeTarget
 import org.junit.Test
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
+import org.json.JSONObject
 import kotlin.math.sin
 
 /**
- * Smoke-renders every stock preset through the real engine and resources. Logs one line per brush:
- * `BrushCoverage|<category>|<name>|changed=<n>|error=<...>`. Not an assertion test: the report is the output.
+ * Audits every indexed stock preset through the real engine, collecting failures by id.
  */
 @RunWith(AndroidJUnit4::class)
 class BrushCoverageTest {
@@ -27,21 +26,54 @@ class BrushCoverageTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val library = BrushLibrary(context.assets)
         library.load()
-        for (category in library.categories) {
-            if (category.id == "created" || category.id == "imported") continue
-            for (brush in category.brushes) {
-                val result = runCatching { draw(library, brush) }
-                val changed = result.getOrNull() ?: -1
-                val error = result.exceptionOrNull()?.let { it::class.simpleName + ": " + (it.message ?: "") } ?: ""
-                android.util.Log.i(
-                    "BrushCoverage",
-                    "${category.id}|${brush.name.text}|changed=$changed|$error",
-                )
+        val errors = mutableListOf<String>()
+        val categories = context.assets.open("brushes/presets/index.json").bufferedReader().use {
+            JSONObject(it.readText()).getJSONArray("categories")
+        }
+        val expected = buildList {
+            for (i in 0 until categories.length()) {
+                val ids = categories.getJSONObject(i).getJSONArray("brushes")
+                for (j in 0 until ids.length()) add(ids.getString(j))
             }
         }
+        if (expected.isEmpty()) errors.add("index: no stock brushes")
+        expected.groupingBy { it }.eachCount().filterValues { it != 1 }.forEach { (id, count) ->
+            errors.add("$id: indexed $count times")
+        }
+        val loaded = library.categories.filter { it.id != "created" && it.id != "imported" }.flatMap { it.brushes }
+        for (id in expected.toSet() - loaded.map { it.id }.toSet()) errors.add("$id: missing from library")
+        for (id in loaded.map { it.id }.toSet() - expected.toSet()) errors.add("$id: not in index")
+        loaded.groupingBy { it.id }.eachCount().filterValues { it != 1 }.forEach { (id, count) ->
+            errors.add("$id: loaded $count times")
+        }
+        for (id in expected.distinct()) {
+            val brush = library.find(id)
+            if (brush == null) {
+                errors.add("$id: lookup failed")
+                continue
+            }
+            val mode = when (brush.category) {
+                "erasers" -> StrokeMode.ERASE
+                "smudge", "smudges", "blend" -> StrokeMode.BLEND
+                else -> StrokeMode.PAINT
+            }
+            // Exercise the smudge tool with its soft tip as well as each preset's normal mode.
+            val modes = if (id == "airbrush.soft") listOf(mode, StrokeMode.BLEND) else listOf(mode)
+            for (drawMode in modes) {
+                val result = runCatching { draw(library, brush, drawMode) }
+                val changed = result.getOrNull() ?: -1
+                val error = result.exceptionOrNull()?.let { it::class.simpleName + ": " + (it.message ?: "") }
+                    ?: if (changed <= 0) "no pixels changed" else ""
+                val report = "$id|$drawMode|changed=$changed|$error"
+                android.util.Log.i("BrushCoverage", report)
+                if (error.isNotEmpty()) errors.add(report)
+            }
+        }
+        errors.forEach { android.util.Log.e("BrushCoverage", it) }
+        assertTrue("Stock brush audit failed:\n${errors.joinToString("\n")}", errors.isEmpty())
     }
 
-    private fun draw(library: BrushLibrary, brush: app.painter.core.stroke.Brush): Int {
+    private fun draw(library: BrushLibrary, brush: app.painter.core.stroke.Brush, mode: StrokeMode): Int {
         val size = 256
         val doc = Document.create(size, size)
         val layer = doc.activeRaster!!
@@ -53,17 +85,14 @@ class BrushCoverageTest {
             val base = if (checker == 0) 0.25f else 0.75f
             layer.pixels.setPixel(x, y, base, y / 255f, x / 255f, 1f)
         }
-        val before = IntArray(size * size)
+        val before = FloatArray(size * size * 4)
         for (y in 0 until size) for (x in 0 until size) {
             layer.pixels.getPixel(x, y, px)
-            before[y * size + x] = Color.argb(
-                (px[3] * 255).toInt(), (px[0] / px[3] * 255).toInt(),
-                (px[1] / px[3] * 255).toInt(), (px[2] / px[3] * 255).toInt(),
-            )
+            px.copyInto(before, (y * size + x) * 4)
         }
         val resources = library.resources(brush)
         val engine = StrokeEngine(
-            doc, StrokeTarget.Layer(layer.id), brush, resources, Rgba.BLACK, StrokeMode.PAINT,
+            doc, StrokeTarget.Layer(layer.id), brush, resources, Rgba(0.85f, 0.12f, 0.45f), mode,
             StrokeContext(threads = 1, seed = 7L),
         )
         val points = (0..50).map { i ->
@@ -76,17 +105,23 @@ class BrushCoverageTest {
             )
         }
         engine.begin(points.first())
-        for (chunk in points.drop(1).chunked(5)) engine.add(chunk)
+        fun checkFiniteOutput() {
+            for (grid in listOf(engine.buffer, layer.pixels)) for ((key, tile) in grid.entries()) {
+                for (channel in 0 until app.painter.core.raster.Tile.CHANNELS)
+                    check(tile[channel].isFinite()) { "nonfinite RGBA at $key channel=$channel" }
+            }
+        }
+        checkFiniteOutput()
+        for (chunk in points.drop(1).chunked(5)) {
+            engine.add(chunk)
+            checkFiniteOutput()
+        }
         engine.end()
+        checkFiniteOutput()
         var changed = 0
         for (y in 0 until size) for (x in 0 until size) {
             layer.pixels.getPixel(x, y, px)
-            val a = (px[3] * 255).toInt()
-            val argb = if (a == 0) 0 else Color.argb(
-                a, (px[0] / px[3] * 255).toInt(),
-                (px[1] / px[3] * 255).toInt(), (px[2] / px[3] * 255).toInt(),
-            )
-            if (argb != before[y * size + x]) changed++
+            if ((0..3).any { px[it] != before[(y * size + x) * 4 + it] }) changed++
         }
         return changed
     }

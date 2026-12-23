@@ -109,6 +109,10 @@
     <string name="brush_editor_size_min">Мин. размер</string>
     <string name="brush_editor_size_max">Макс. размер</string>
     <string name="brush_editor_spacing">Интервал</string>
+    <string name="brush_editor_speed_smoothing">Сглаживание по скорости</string>
+    <string name="brush_editor_pressure_floor">Минимум размера по нажиму</string>
+    <string name="brush_editor_tilt_offset">Смещение при наклоне</string>
+    <string name="brush_editor_stamp_grain">Цветной штамп использует изображение наконечника.</string>
     <string name="brush_editor_smoothing">Сглаживание</string>
     <string name="brush_editor_taper_start">Сужение в начале</string>
     <string name="brush_editor_taper_end">Сужение в конце</string>

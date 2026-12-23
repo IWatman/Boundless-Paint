@@ -27,6 +27,10 @@ private val TextureModeRows = TextureMode.entries.chunked(2)
  */
 @Composable
 internal fun TextureTab(params: BrushParams, actions: StudioActions, hasImage: Boolean) {
+    if (params.special is app.painter.core.stroke.ColorStampParams && params.head.source == app.painter.core.stroke.HeadSource.BITMAP) {
+        Text(stringResource(R.string.brush_editor_stamp_grain))
+        return
+    }
     val texture = params.texture
 
     /** Applies an edit of the texture group, starting from the defaults when the grain is still off. */
@@ -49,7 +53,7 @@ internal fun TextureTab(params: BrushParams, actions: StudioActions, hasImage: B
             modifier = Modifier.padding(start = 2.dp, top = 2.dp),
         )
     }
-    if (texture == null) return
+    if (!hasImage || texture == null) return
 
     EditorSection(stringResource(R.string.brush_editor_texture_mode))
     for (row in TextureModeRows) {

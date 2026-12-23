@@ -100,7 +100,12 @@ internal fun SpecialTab(params: BrushParams, actions: StudioActions) {
         is ParticlesParams -> ParticlesControls(special) { actions.updateEditor(params.copy(special = it)) }
         is HarmonyParams -> HarmonyControls(special) { actions.updateEditor(params.copy(special = it)) }
         is DoubleParams -> DoubleControls(special) { actions.updateEditor(params.copy(special = it)) }
-        is ColorStampParams -> ColorStampControls(special) { actions.updateEditor(params.copy(special = it)) }
+        is ColorStampParams -> {
+            val mix = if (special.colorize > 0f) special.colorize else params.head.colorize
+            ColorStampControls(special.copy(colorize = mix)) {
+                actions.updateEditor(params.copy(special = it, head = params.head.copy(colorize = it.colorize)))
+            }
+        }
         is ScreentoneParams -> ScreentoneControls(special) { actions.updateEditor(params.copy(special = it)) }
         is FillBrushParams -> FillControls(special) { actions.updateEditor(params.copy(special = it)) }
         is FilterBrushParams -> FilterControls(special) { actions.updateEditor(params.copy(special = it)) }
@@ -351,10 +356,7 @@ private fun FillControls(params: FillBrushParams, onChange: (FillBrushParams) ->
     ) { content ->
         onChange(params.copy(content = content))
     }
-    ToggleChipRow(
-        labels = listOf(stringResource(R.string.brush_editor_fill_preview)),
-        checked = listOf(params.drawPreview),
-    ) { onChange(params.copy(drawPreview = !params.drawPreview)) }
+    DevRow(label = stringResource(R.string.brush_editor_fill_preview))
 }
 
 /** Filter brush (S9): the filter itself, whether it runs while the stroke is drawn, and its strength. */
@@ -364,10 +366,13 @@ private fun FilterControls(params: FilterBrushParams, onChange: (FilterBrushPara
     ChipRow(FilterKind.entries, params.filter, { stringResource(filterKindLabel(it)) }) { kind ->
         onChange(params.copy(filter = kind))
     }
+    // Allow imported brushes to return to the implemented layer filter.
     ToggleChipRow(
         labels = listOf(stringResource(R.string.brush_editor_filter_on_stroke)),
         checked = listOf(params.onStroke),
-    ) { onChange(params.copy(onStroke = !params.onStroke)) }
+        enabled = params.onStroke,
+        dev = !params.onStroke,
+    ) { onChange(params.copy(onStroke = false)) }
     ParamSlider(
         label = stringResource(R.string.brush_editor_filter_strength),
         value = params.strength,

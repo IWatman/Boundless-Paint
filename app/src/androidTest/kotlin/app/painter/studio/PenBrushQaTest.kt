@@ -30,6 +30,28 @@ class PenBrushQaTest {
     private val library = BrushLibrary(context.assets).apply { load() }
 
     @Test
+    fun pressureAndTiltChangeTheActualFootprint() {
+        fun coverage(id: String, pressure: Float, tilt: Float): Double {
+            val doc = Document.create(256, 256)
+            val brush = engine(doc, sizedBrush(id, 64f))
+            val points = (0..30).map { i ->
+                InputPoint(65f + i * 4f, 128f, pressure, tilt, 0f, i * 8L, isStylus = true)
+            }
+            brush.begin(points.first())
+            brush.add(points.drop(1))
+            brush.end()
+            val tile = doc.activeRaster!!.pixels.get(0, 0)!!
+            return (3 until Tile.CHANNELS step 4).sumOf { tile[it].toDouble() }
+        }
+        for (id in listOf("pencils.shading", "pens.calligraphy_tilt")) {
+            val upright = coverage(id, 0.8f, 0.05f)
+            val tilted = coverage(id, 0.8f, 0.78f)
+            assertTrue("$id has no tilt response", kotlin.math.abs(tilted - upright) > upright * 0.05)
+        }
+        assertTrue(coverage("markers.round", 1f, 0f) > coverage("markers.round", 0.2f, 0f))
+    }
+
+    @Test
     fun renderTiltComparison() {
         val doc = Document.create(440, 510)
         val layer = doc.activeRaster!!

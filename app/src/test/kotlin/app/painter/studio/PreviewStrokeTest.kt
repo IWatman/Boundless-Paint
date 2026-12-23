@@ -40,6 +40,14 @@ class PreviewStrokeTest {
     }
 
     @Test
+    fun tiltVariesAcrossThePad() {
+        val points = PreviewStroke.points(width, height)
+        assertEquals(0f, points.first().tilt, 0f)
+        assertEquals(0.7854f, points.last().tilt, 0.001f)
+        assertTrue(points.zipWithNext().all { (a, b) -> b.tilt > a.tilt })
+    }
+
+    @Test
     fun timeIsMonotonic() {
         val points = PreviewStroke.points(width, height)
         for (i in 1 until points.size) {

@@ -108,6 +108,10 @@
     <string name="brush_editor_size_min">Min size</string>
     <string name="brush_editor_size_max">Max size</string>
     <string name="brush_editor_spacing">Spacing</string>
+    <string name="brush_editor_speed_smoothing">Speed smoothing</string>
+    <string name="brush_editor_pressure_floor">Pressure curve size floor</string>
+    <string name="brush_editor_tilt_offset">Tilt offset</string>
+    <string name="brush_editor_stamp_grain">Color stamps use the image in the brush head.</string>
     <string name="brush_editor_smoothing">Smoothing</string>
     <string name="brush_editor_taper_start">Taper start</string>
     <string name="brush_editor_taper_end">Taper end</string>

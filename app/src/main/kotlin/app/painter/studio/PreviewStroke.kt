@@ -44,7 +44,8 @@ object PreviewStroke {
             val y = centre + amplitude * sin(2.0 * PI * f).toFloat()
             val pressure =
                 (END_PRESSURE + (PEAK_PRESSURE - END_PRESSURE) * sin(PI * f).toFloat()).coerceIn(0.02f, 1f)
-            points += InputPoint(x = x, y = y, pressure = pressure, timeMs = time, isStylus = true)
+            // Sweep from upright to 45 degrees so the pad shows tilt dynamics and offset.
+            points += InputPoint(x, y, pressure, (PI * f / 4).toFloat(), (PI / 2).toFloat(), time, isStylus = true)
             time += (4 + i % 11).toLong()
         }
         return points

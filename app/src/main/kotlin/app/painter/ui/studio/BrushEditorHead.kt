@@ -84,8 +84,9 @@ internal fun HeadTab(params: BrushParams, actions: StudioActions) {
     if (head.rotationMode == RotationMode.TANGENT || head.rotationMode == RotationMode.REVERSE) {
         ParamSlider(
             label = stringResource(R.string.brush_editor_rotation_follow),
-            value = head.rotationFollow,
-            range = 0f..1f,
+            // Zero in existing presets is the legacy sentinel for full rotation.
+            value = if (head.rotationFollow == 0f) 1f else kotlin.math.abs(head.rotationFollow).coerceIn(0.01f, 1f),
+            range = 0.01f..1f,
             format = { formatSliderValue(it, 1f, 2) },
             step = 0.01f,
             onChange = { setHead { h -> h.copy(rotationFollow = it) } },
