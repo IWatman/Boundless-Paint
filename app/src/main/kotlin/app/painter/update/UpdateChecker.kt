@@ -6,6 +6,7 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -31,7 +32,7 @@ class UpdateChecker(private val repo: String) {
      * is up to date. Network errors are thrown as [IOException].
      */
     suspend fun check(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
-        latestUpdate(fetchReleases(), currentVersion)
+        latestExperimentalUpdate(fetchReleases(), currentVersion, repo)
     }
 
     private fun fetchReleases(): String {
@@ -59,7 +60,7 @@ class UpdateChecker(private val repo: String) {
     private companion object {
         const val API_URL = "https://api.github.com"
         const val TIMEOUT_MS = 10_000
-        const val MAX_RELEASES = 10
+        const val MAX_RELEASES = 100
         const val USER_AGENT = "BoundlessPaint-Android"
     }
 }
@@ -87,6 +88,38 @@ internal fun latestUpdate(json: String, currentVersion: String): UpdateInfo? {
         apkUrl = apkUrl,
         apkSize = asset["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
     )
+}
+
+/** Selects only published Krita prereleases with the exact experimental APK URL. */
+internal fun latestExperimentalUpdate(json: String, currentVersion: String, repo: String): UpdateInfo? {
+    val current = Version.parse(currentVersion.removePrefix("krita-")) ?: return null
+    val releases = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return null
+    val tagPattern = Regex("""krita-((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-alpha\.(0|[1-9][0-9]*))""")
+    return releases.take(100).mapNotNull { element ->
+        val release = element as? JsonObject ?: return@mapNotNull null
+        if ((release["draft"] as? JsonPrimitive)?.booleanOrNull != false ||
+            (release["prerelease"] as? JsonPrimitive)?.booleanOrNull != true
+        ) return@mapNotNull null
+        val tag = release.stringOrNull("tag_name") ?: return@mapNotNull null
+        val match = tagPattern.matchEntire(tag) ?: return@mapNotNull null
+        if ((2..4).any { match.groupValues[it].length > 2 } || match.groupValues[5].length > 3) return@mapNotNull null
+        val versionText = match.groupValues[1]
+        val version = Version.parse(versionText) ?: return@mapNotNull null
+        if (version <= current) return@mapNotNull null
+        val name = "boundless-paint-experimental-$versionText.apk"
+        val url = "https://github.com/$repo/releases/download/$tag/$name"
+        val assets = release["assets"] as? JsonArray ?: return@mapNotNull null
+        val asset = assets.mapNotNull { it as? JsonObject }.firstOrNull {
+            it.stringOrNull("name") == name && it.stringOrNull("browser_download_url") == url
+        } ?: return@mapNotNull null
+        UpdateInfo(
+            version = version,
+            tagName = tag,
+            notes = release.stringOrNull("body").orEmpty(),
+            apkUrl = url,
+            apkSize = asset.stringOrNull("size")?.toLongOrNull() ?: 0L,
+        )
+    }.maxByOrNull { it.version }
 }
 
 private fun JsonObject.stringOrNull(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

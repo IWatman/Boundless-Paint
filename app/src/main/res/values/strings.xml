@@ -4,7 +4,7 @@
     <string name="project_operation_failed">Could not complete the project action. Please retry.</string>
     <string name="save_project_busy">Finish the current stroke or operation before leaving the project.</string>
     <string name="vector_operation_unsupported">This operation cannot be applied to a vector layer. Rasterize or remove the vector layer first.</string>
-    <string name="app_name" translatable="false">Boundless Paint</string>
+    <string name="app_name" translatable="false">Boundless Paint Experimental</string>
     <string name="add_layer">Add layer</string>
     <string name="add_to_palette">Add to palette</string>
     <string name="alpha_lock">Lock transparency</string>

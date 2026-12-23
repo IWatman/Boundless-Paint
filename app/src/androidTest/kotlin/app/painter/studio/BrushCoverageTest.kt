@@ -104,7 +104,14 @@ class BrushCoverageTest {
                 isStylus = true,
             )
         }
+        val chunks = points.drop(1).chunked(5)
+        val runtime = Runtime.getRuntime()
+        fun usedJvmHeap() = runtime.totalMemory() - runtime.freeMemory()
+        val jvmBefore = usedJvmHeap()
+        val nativeBefore = android.os.Debug.getNativeHeapAllocatedSize()
+        var started = System.nanoTime()
         engine.begin(points.first())
+        val beginNs = System.nanoTime() - started
         fun checkFiniteOutput() {
             for (grid in listOf(engine.buffer, layer.pixels)) for ((key, tile) in grid.entries()) {
                 for (channel in 0 until app.painter.core.raster.Tile.CHANNELS)
@@ -112,17 +119,41 @@ class BrushCoverageTest {
             }
         }
         checkFiniteOutput()
-        for (chunk in points.drop(1).chunked(5)) {
+        var addNs = 0L
+        for (chunk in chunks) {
+            started = System.nanoTime()
             engine.add(chunk)
+            addNs += System.nanoTime() - started
             checkFiniteOutput()
         }
+        started = System.nanoTime()
         engine.end()
+        val endNs = System.nanoTime() - started
+        val jvmAfter = usedJvmHeap()
+        val nativeAfter = android.os.Debug.getNativeHeapAllocatedSize()
         checkFiniteOutput()
         var changed = 0
+        var checksum = 1L
         for (y in 0 until size) for (x in 0 until size) {
             layer.pixels.getPixel(x, y, px)
             if ((0..3).any { px[it] != before[(y * size + x) * 4 + it] }) changed++
+            for (channel in 0..3) checksum = checksum * 31 + px[channel].toBits()
         }
+        android.util.Log.i("BrushBaseline", JSONObject().apply {
+            put("id", brush.id)
+            put("mode", mode.name)
+            put("canvas", size)
+            put("size", brush.params.size.toDouble())
+            put("begin_ns", beginNs)
+            put("add_ns", addNs)
+            put("end_ns", endNs)
+            put("jvm_before_bytes", jvmBefore)
+            put("jvm_after_bytes", jvmAfter)
+            put("native_before_bytes", nativeBefore)
+            put("native_after_bytes", nativeAfter)
+            put("checksum", java.lang.Long.toHexString(checksum))
+            put("changed", changed)
+        }.toString())
         return changed
     }
 }

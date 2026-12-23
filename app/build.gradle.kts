@@ -5,11 +5,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Single version source; CI passes -PappVersion=<tag without v>.
-val appVersion = (findProperty("appVersion") as String?) ?: "0.9.0"
-val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (major, minor, patch) ->
-    major * 10000 + minor * 100 + patch
-}
+// Experimental releases have independent, monotonic Android version codes.
+val appVersion = providers.gradleProperty("appVersion").getOrElse("0.10.0-alpha.0")
+val parts = requireNotNull(Regex("""(0|[1-9]\d?)\.(0|[1-9]\d?)\.(0|[1-9]\d?)-alpha\.(0|[1-9]\d{0,2})""")
+    .matchEntire(appVersion)) { "Expected X.Y.Z-alpha.N" }.groupValues.drop(1).map(String::toInt)
+val appVersionCode = ((parts[0] * 100 + parts[1]) * 100 + parts[2]) * 1000 + parts[3]
+require(appVersionCode > 0)
 
 // Release signing lives outside the repository: PAINTER_KEYSTORE_PROPERTIES, else ~/.painter/keystore.properties.
 val keystorePropertiesFile = file(
@@ -28,7 +29,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.painter"
+        applicationId = "app.painter.experimental"
         minSdk = 29
         targetSdk = 37
         versionCode = appVersionCode

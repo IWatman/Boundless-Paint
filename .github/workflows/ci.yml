@@ -1,8 +1,8 @@
-name: CI
+name: Experimental Android
 
 on:
   push:
-    branches: [main]
+    branches: [krita-engine]
   pull_request:
   workflow_dispatch:
 
@@ -33,6 +33,14 @@ jobs:
           ./gradlew :graphics:test :adjustments:test :core:test :app:testDebugUnitTest
           :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
           --continue --console=plain
+      - name: Archive the isolated experimental APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: boundless-paint-experimental
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Summarize verification
         if: always()
         run: python3 tools/ci_summary.py >> "$GITHUB_STEP_SUMMARY"

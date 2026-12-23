@@ -86,6 +86,73 @@ class VersionTest {
         assertNull(latestUpdate("[]", "0.1.0"))
     }
 
+    @Test
+    fun experimentalPicksHighestMatchingVersionRegardlessOfOrder() {
+        val json = "[${experimentalRelease("0.10.0-alpha.2")},${experimentalRelease("0.10.0-alpha.10")},${experimentalRelease("0.10.0-alpha.9")}]"
+        val info = latestExperimentalUpdate(json, "0.9.0-alpha.1", "IWatman/Boundless-Paint")
+        requireNotNull(info)
+        assertEquals("krita-0.10.0-alpha.10", info.tagName)
+        assertEquals(Version(0, 10, 0, "alpha.10"), info.version)
+        assertEquals("Experimental notes", info.notes)
+        assertEquals(1234L, info.apkSize)
+        assertEquals("https://github.com/IWatman/Boundless-Paint/releases/download/krita-0.10.0-alpha.10/boundless-paint-experimental-0.10.0-alpha.10.apk", info.apkUrl)
+    }
+
+    @Test
+    fun experimentalRejectsWrongChannelAndAssets() {
+        val valid = experimentalRelease("0.10.0-alpha.2")
+        val invalid = listOf(
+            valid.replace("\"draft\": false", "\"draft\": true"),
+            valid.replace("\"prerelease\": true", "\"prerelease\": false"),
+            valid.replace("krita-", "v"),
+            valid.replace("alpha.2", "beta.2"),
+            valid.replace("boundless-paint-experimental-", "boundless-paint-"),
+            valid.replace("https://github.com/", "https://example.com/"),
+            valid.replace("IWatman/Boundless-Paint", "other/repo"),
+            valid.replace("alpha.2", "alpha.99999999999999999999"),
+            valid.replace("0.10.0", "99999999999999999999.10.0"),
+            valid.replace("alpha.2", "alpha.02"),
+        )
+        for (release in invalid) {
+            assertNull(latestExperimentalUpdate("[$release]", "0.9.0-alpha.1", "IWatman/Boundless-Paint"))
+        }
+        assertNull(latestExperimentalUpdate(RELEASES_JSON, "0.1.0-alpha.1", "IWatman/Boundless-Paint"))
+    }
+
+    @Test
+    fun experimentalSkipsMalformedEntriesAndDoesNotDowngrade() {
+        val valid = experimentalRelease("0.10.0-alpha.2")
+        val json = "[null,42,{}, {\"draft\":{},\"assets\":{}}, $valid]"
+        assertEquals("krita-0.10.0-alpha.2", latestExperimentalUpdate(json, "0.9.0-alpha.1", "IWatman/Boundless-Paint")?.tagName)
+        for (current in listOf("0.10.0-alpha.2", "krita-0.10.0-alpha.3", "0.10.0", "invalid")) {
+            assertNull(latestExperimentalUpdate(json, current, "IWatman/Boundless-Paint"))
+        }
+        for (malformed in listOf("not json", "{}", "[]", "[null]")) {
+            assertNull(latestExperimentalUpdate(malformed, "0.9.0-alpha.1", "IWatman/Boundless-Paint"))
+        }
+    }
+
+    @Test
+    fun experimentalScansUpToOneHundredReleases() {
+        val valid = experimentalRelease("0.10.0-alpha.2")
+        val first99 = List(99) { "{}" }.joinToString(",")
+        assertTrue(latestExperimentalUpdate("[$first99,$valid]", "0.9.0-alpha.1", "IWatman/Boundless-Paint") != null)
+        assertNull(latestExperimentalUpdate("[$first99,{},$valid]", "0.9.0-alpha.1", "IWatman/Boundless-Paint"))
+    }
+
+    @Test
+    fun stableParserCannotInstallKritaTag() {
+        assertNull(latestUpdate("[${experimentalRelease("0.10.0-alpha.2")}]", "0.9.0"))
+        assertNull(Version.parse("krita-0.10.0-alpha.2"))
+    }
+
+    private fun experimentalRelease(version: String): String = """
+        {"tag_name":"krita-$version", "draft": false, "prerelease": true,
+         "body":"Experimental notes", "assets":[{"name":"boundless-paint-experimental-$version.apk",
+         "browser_download_url":"https://github.com/IWatman/Boundless-Paint/releases/download/krita-$version/boundless-paint-experimental-$version.apk",
+         "size":1234}]}
+    """.trimIndent()
+
     private companion object {
         val RELEASES_JSON = """
             [

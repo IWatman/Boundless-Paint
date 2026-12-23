@@ -109,6 +109,12 @@ class UpdateInstaller(context: Context) {
                 target.delete()
                 throw IOException("Downloaded $actual of $expected bytes")
             }
+            @Suppress("DEPRECATION")
+            val archive = appContext.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+            if (archive?.packageName != appContext.packageName || archive.versionName != info.version.toString()) {
+                target.delete()
+                throw IOException("Unexpected update package or version")
+            }
             target
         }
 
@@ -120,7 +126,9 @@ class UpdateInstaller(context: Context) {
     fun install(apk: File): Int {
         val installer = appContext.packageManager.packageInstaller
         val sessionId = installer.createSession(
-            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(appContext.packageName)
+            },
         )
         installer.openSession(sessionId).use { session ->
             session.openWrite(SESSION_NAME, 0, apk.length()).use { output ->

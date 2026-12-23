@@ -1,8 +1,8 @@
-name: Release
+name: Experimental prerelease
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["krita-*-alpha.*"]
 
 permissions:
   contents: write
@@ -50,7 +50,7 @@ jobs:
           echo "PAINTER_KEYSTORE_PROPERTIES=$dir/keystore.properties" >> "$GITHUB_ENV"
 
       - name: Build the signed release APK
-        run: ./gradlew :app:assembleRelease -PappVersion="${GITHUB_REF_NAME#v}" --console=plain
+        run: ./gradlew :app:assembleRelease -PappVersion="${GITHUB_REF_NAME#krita-}" --console=plain
 
       - name: Verify the signature
         run: |
@@ -61,9 +61,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          apk="boundless-paint-${GITHUB_REF_NAME#v}.apk"
+          apk="boundless-paint-experimental-${GITHUB_REF_NAME#krita-}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
-          gh release create "$GITHUB_REF_NAME" "$apk" --generate-notes
+          gh release create "$GITHUB_REF_NAME" "$apk" --prerelease --latest=false --generate-notes
 
       - name: Remove the signing key
         if: always()
