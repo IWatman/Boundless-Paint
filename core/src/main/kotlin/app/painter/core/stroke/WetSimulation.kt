@@ -63,6 +63,7 @@ internal class WetSimulation(
 
     /** Wet tiles keyed by [TileKey.packed], so the iteration order is deterministic. */
     private val tiles = TreeMap<Long, WetTile>()
+    var kernel: WetKernel? = null
 
     /** Pixel tiles to hand to [write]. */
     private val dirty = LinkedHashSet<TileKey>()
@@ -192,7 +193,25 @@ internal class WetSimulation(
         for (tile in active) growBorder(tile, grown)
         active.addAll(grown)
         for (tile in active) tile.prepareScratch()
-        scheduler.forTiles(active, ::step)
+        val gpu = kernel
+        if (gpu != null && gpu.accepts(tiles.size)) {
+            val planes = tiles.values.map {
+                WetPlane(it.key, it in active, it.w, it.p, it.paper, it.nw, it.np)
+            }
+            val rates = floatArrayOf(0.25f * bleed, 0.2f * bleed / 4f, EDGE * glaze / 4f, (0.15f + 1.35f * dryout) * DT)
+            val ok = gpu.step(planes, cellsX, cellsY, rates) { scheduler.forTiles(active, ::step) }
+            if (ok) {
+                for (tile in active) {
+                    tile.nextRows.fill(0)
+                    tile.wetNext = false
+                    for (i in tile.nw.indices) if (tile.nw[i] >= DRY) {
+                        tile.wetNext = true
+                        val row = (i shr (CELL_SHIFT + 4)) + 1
+                        tile.nextRows[row] = tile.nextRows[row] or (1 shl ((i and CELL_MASK) shr 4))
+                    }
+                }
+            } else scheduler.forTiles(active, ::step)
+        } else scheduler.forTiles(active, ::step)
         for (tile in active) {
             tile.swap()
             markDirty(tile.key)

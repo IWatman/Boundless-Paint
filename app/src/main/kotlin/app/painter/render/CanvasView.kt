@@ -86,8 +86,8 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
-    fun enableWetWorker(engine: StrokeEngine, executor: java.util.concurrent.Executor) {
-        engine.enableWetWorker(executor, pool::obtainWet, pool::release)
+    fun enableWetWorker(engine: StrokeEngine, executor: java.util.concurrent.Executor, kernel: app.painter.core.stroke.WetKernel) {
+        engine.enableWetWorker(executor, pool::obtainWet, pool::release, kernel)
     }
 
     fun showWatercolor(engine: StrokeEngine, full: Boolean = false, eventMs: Long = -1L): Boolean {

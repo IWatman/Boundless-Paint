@@ -165,6 +165,52 @@ class PenBrushQaTest {
     }
 
     @Test
+    fun gpuWashMatchesCpu() {
+        val manager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val advertisedVersion = manager.deviceConfigurationInfo.reqGlEsVersion
+        val points = (0..48).map { i ->
+            // Cross both 256 px tile seams and reach the partial right/bottom tiles.
+            InputPoint(190f + i * 7f, 185f + i * 6f, 0.78f, timeMs = i * 16L, isStylus = true)
+        }
+        val brush = sizedBrush("watercolor.wet_wash", 90f)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            fun renderWith(kernel: app.painter.render.WetCompute?): Int {
+                val doc = Document.create(533, 487)
+                val pool = app.painter.render.StagingPool()
+                val e = StrokeEngine(doc, StrokeTarget.Layer(doc.activeId!!), brush, library.resources(brush),
+                    Rgba(0.1f, 0.3f, 0.8f), StrokeMode.PAINT, StrokeContext(threads = 4, seed = 7L),
+                    StrokeOptions(frameWatercolor = true))
+                e.enableWetWorker(executor, pool::obtainWet, pool::release, kernel)
+                e.begin(points.first())
+                for (point in points.drop(1)) e.add(listOf(point))
+                val ready = java.util.concurrent.CountDownLatch(1)
+                e.closeWetInput { ready.countDown() }
+                assertTrue("Wet worker did not finish input", ready.await(30, TimeUnit.SECONDS))
+                e.startDrying().run()
+                e.publishDryStroke()
+                assertTrue("Wash produced no pixels", doc.activeRaster!!.pixels.keys().isNotEmpty())
+                return fingerprint(doc.activeRaster!!.pixels)
+            }
+
+            val cpuHash = renderWith(null)
+            app.painter.render.WetCompute(adaptive = false).use { gpu ->
+                // Some emulators advertise GLES 3.0 while accepting real GLES 3.2 dispatches.
+                val gpuHash = renderWith(gpu)
+                val diagnostic = "GLES req=0x${advertisedVersion.toString(16)}, completedTicks=${gpu.completedTicks}, failure=${gpu.failure}"
+                Log.i(TAG, diagnostic)
+                org.junit.Assume.assumeTrue("GLES compute unavailable: $diagnostic",
+                    advertisedVersion >= 0x00030001 || gpu.completedTicks > 0)
+                assertTrue("GPU wash must execute real compute ticks: $diagnostic", gpu.completedTicks > 3 && gpu.failure == null)
+                assertEquals("GPU wash differs from CPU: $diagnostic", cpuHash, gpuHash)
+            }
+        } finally {
+            executor.shutdown()
+            assertTrue("Wet executor did not stop", executor.awaitTermination(30, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
     fun profileWatercolorFramePacking() {
         for (size in listOf(80f, 300f)) {
             val brush = sizedBrush("watercolor.wet_wash", size)

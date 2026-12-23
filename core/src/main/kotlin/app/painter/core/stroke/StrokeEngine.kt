@@ -369,8 +369,10 @@ class StrokeEngine(
         executor: java.util.concurrent.Executor,
         obtain: () -> ShortArray,
         recycle: (ShortArray) -> Unit,
+        kernel: WetKernel? = null,
     ) {
         check(frameWatercolor && !active && pipeline == null)
+        checkNotNull(watercolor).kernel = kernel
         pipeline = WetPipeline(checkNotNull(watercolor), scheduler, executor, obtain, recycle)
     }
 

@@ -167,6 +167,7 @@ import app.painter.drive.DriveSettings
 import app.painter.drive.DriveTokenRequester
 import app.painter.render.CanvasInputListener
 import app.painter.render.PaintMetrics
+import app.painter.render.WetCompute
 import app.painter.render.CanvasView
 import app.painter.timelapse.TimelapseEncoder
 import app.painter.timelapse.TimelapseStore
@@ -555,6 +556,7 @@ class StudioViewModel(
         ),
     )
     val state: StateFlow<StudioUiState> = _state
+    private val wetCompute = WetCompute()
     private val selectionPresenter = SelectionPresenter(_state, viewModelScope)
     private val thumbCache = LayerThumbnailCache { grid ->
         gridToBitmap(grid, grid.width, grid.height, maxSide = 96).asImageBitmap()
@@ -899,7 +901,7 @@ class StudioViewModel(
             null
         }
         if (engine.frameWatercolor && pendingVectorStroke == null && doc.selection.coverageOrNull() == null) {
-            canvas?.enableWetWorker(engine, Dispatchers.Default.asExecutor())
+            canvas?.enableWetWorker(engine, Dispatchers.Default.asExecutor(), wetCompute)
         }
         engine.begin(p)
         if (layer == null) return // no live mask preview yet: the canvas refreshes when the stroke ends
@@ -6055,6 +6057,7 @@ class StudioViewModel(
     /** Releases the microphone and the audio player so a finishing ViewModel leaves no device handle open. */
     override fun onCleared() {
         publishDrying()
+        wetCompute.close()
         canvas?.let(::detachCanvas)
         audioRecordJob?.cancel()
         audioRecordJob = null
