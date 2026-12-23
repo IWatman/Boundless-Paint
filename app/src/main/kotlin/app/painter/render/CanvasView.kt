@@ -229,7 +229,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
             previewBuffer = buffer
             for ((k, t) in buffer.entries()) {
                 if (!buffer.isInBounds(k.tx, k.ty)) continue
-                uploads.add(TileUpload(layerId, k.tx, k.ty, sync.copyTile(tileSource?.invoke(k) ?: t)))
+                uploads.add(previewUpload(layerId, k, tileSource?.invoke(k) ?: t, false))
                 previewSent.add(k)
             }
             dirty = old + keysToLongs(previewSent)
@@ -255,8 +255,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
             if (!buffer.isInBounds(k.tx, k.ty)) continue
             val t = if (source == null) buffer.get(k) else source.invoke(k)
             if (t != null) {
-                val data = if (reduced) pool.obtainHalf().also { halfPreview(t, it) } else sync.copyTile(t)
-                uploads.add(TileUpload(id, k.tx, k.ty, data))
+                uploads.add(previewUpload(id, k, t, reduced))
                 previewSent.add(k)
             } else if (previewSent.remove(k)) {
                 uploads.add(TileUpload(id, k.tx, k.ty, null))
@@ -265,6 +264,15 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         if (uploads.isEmpty()) return
         renderer.postPreview(id, uploads, eventMs = eventMs)
         requestRender()
+    }
+
+    private fun previewUpload(id: String, key: TileKey, tile: Tile, reduced: Boolean): TileUpload {
+        if (reduced) {
+            val data = pool.obtainHalf().also { halfPreview(tile, it) }
+            return TileUpload(id, key.tx, key.ty, data)
+        }
+        val data = pool.obtain()
+        return TileUpload(id, key.tx, key.ty, data, tile.copyOccupiedRowsTo(data))
     }
 
     /** Fits the document into the view (rotation reset to 0). */

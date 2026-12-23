@@ -757,7 +757,7 @@ internal class CanvasRenderer(
         }
         val fresh = arr[i] == 0
         if (fresh) arr[i] = createSampledTexture(width, height)
-        val band = if (!wet && !half && arr === previewTex) previewRows.update(i, data, fresh) else null
+        val band = if (!wet && !half && arr === previewTex) previewRows.update(i, data, fresh, u.occupied) else null
         if (band != null && band.isEmpty()) {
             pool.release(data)
             return
@@ -768,7 +768,8 @@ internal class CanvasRenderer(
         val buf = upload ?: ByteBuffer.allocateDirect(StagingPool.TILE_FLOATS * 2)
             .order(ByteOrder.nativeOrder()).asShortBuffer().also { upload = it }
         buf.clear()
-        buf.put(data, y * width * 4, count)
+        if (band != null && u.occupied != null) PreviewRows.stage(buf, data, band, u.occupied)
+        else buf.put(data, y * width * 4, count)
         PaintMetrics.upload(count * Short.SIZE_BYTES)
         buf.flip()
         pool.release(data)

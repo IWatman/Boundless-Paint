@@ -66,7 +66,14 @@ internal data class SceneSnapshot(
 )
 
 /** One tile's pixels copied off the main thread; [data] == null deletes the GL tile. */
-internal class TileUpload(val layerId: String, val tx: Int, val ty: Int, val data: ShortArray?)
+internal class TileUpload(
+    val layerId: String,
+    val tx: Int,
+    val ty: Int,
+    val data: ShortArray?,
+    /** For full-size previews only. Omitted rows represent zero, regardless of pooled contents. */
+    val occupied: IntRange? = null,
+)
 
 /** One mask tile's coverage copied off the main thread; [data] == null deletes the GL tile. */
 internal class MaskUpload(val nodeId: String, val tx: Int, val ty: Int, val data: ByteArray?)

@@ -93,6 +93,33 @@ class Tile private constructor(private val h: ShortArray?, private val f: FloatA
         if (h != null) h.copyInto(out) else for (i in 0 until CHANNELS) out[i] = Half.fromFloat(f!![i])
     }
 
+    /** Copies occupied binary16 rows at their original offsets, leaving all other rows untouched. */
+    fun copyOccupiedRowsTo(out: ShortArray): IntRange {
+        require(out.size >= CHANNELS)
+        var first = 0
+        var last = CHANNELS - 1
+        if (h != null) {
+            while (first < CHANNELS && (h[first].toInt() and 0x7FFF) == 0) first++
+            if (first == CHANNELS) return IntRange.EMPTY
+            while ((h[last].toInt() and 0x7FFF) == 0) last--
+        } else {
+            val values = f!!
+            // Magnitudes <= 2^-25 round to signed binary16 zero (ties to even).
+            // Raw bits also classify infinities and NaNs as occupied, without conversion.
+            while (first < CHANNELS &&
+                (java.lang.Float.floatToRawIntBits(values[first]) and Int.MAX_VALUE) <= 0x33000000) first++
+            if (first == CHANNELS) return IntRange.EMPTY
+            while ((java.lang.Float.floatToRawIntBits(values[last]) and Int.MAX_VALUE) <= 0x33000000) last--
+        }
+        val rowChannels = SIZE * 4
+        val rows = first / rowChannels..last / rowChannels
+        val from = rows.first * rowChannels
+        val end = (rows.last + 1) * rowChannels
+        if (h != null) h.copyInto(out, from, from, end)
+        else for (i in from until end) out[i] = Half.fromFloat(f!![i])
+        return rows
+    }
+
     /** Overwrites all channels from binary16 [src] (size [CHANNELS]). */
     fun setHalves(src: ShortArray) {
         if (h != null) src.copyInto(h) else for (i in 0 until CHANNELS) f!![i] = Half.toFloat(src[i])

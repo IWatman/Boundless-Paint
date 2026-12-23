@@ -506,6 +506,51 @@ class BlendParityTest {
             pixel(11, blue)
             pixel(151, white)
             pixel(31, red)
+
+            // Partial snapshots deliberately retain stale, opaque white data outside occupied rows.
+            // Black paper makes accidental uploads of those bytes visible instead of hiding them.
+            doc.paper.color = Rgba.BLACK
+            sync.reset(doc)
+            renderer.applyBatch(checkNotNull(sync.collect(null, null)))
+            renderer.applyPreview(id, false, 0.5f, true, emptyList(), longArrayOf())
+            fun partial(occupied: IntRange, channel: Int) {
+                val data = pool.obtain()
+                data.fill(app.painter.core.raster.Half.fromFloat(1f))
+                val half = app.painter.core.raster.Half.fromFloat(0.5f)
+                for (y in occupied) {
+                    data.fill(0, y * 256 * 4, (y + 1) * 256 * 4)
+                    for (x in 0 until 256) {
+                        val offset = (y * 256 + x) * 4
+                        data[offset + channel] = half
+                        data[offset + 3] = half
+                    }
+                }
+                renderer.postPreview(id, listOf(TileUpload(id, 0, 0, data, occupied)), wet = false)
+            }
+            val black = floatArrayOf(0f, 0f, 0f, 1f)
+            val partialRed = floatArrayOf(0.25f, 0f, 0f, 1f)
+            val partialBlue = floatArrayOf(0f, 0f, 0.25f, 1f)
+            partial(30..33, 0)
+            repeat(2) {
+                pixel(0, black)
+                pixel(31, partialRed)
+                pixel(151, black)
+                pixel(255, black)
+            }
+            partial(150..153, 2)
+            repeat(2) {
+                pixel(0, black)
+                pixel(31, black)
+                pixel(151, partialBlue)
+                pixel(255, black)
+            }
+            partial(IntRange.EMPTY, 0)
+            repeat(2) {
+                pixel(0, black)
+                pixel(31, black)
+                pixel(151, black)
+                pixel(255, black)
+            }
             check(doc.activeRaster!!.pixels.keys().isEmpty())
         }
     }

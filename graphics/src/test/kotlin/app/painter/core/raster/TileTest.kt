@@ -6,6 +6,55 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TileTest {
+    @Test fun occupiedRowsUseAllChannelsAndKeepOriginalOffsets() {
+        for (precise in listOf(false, true)) {
+            val tile = Tile(precise)
+            tile[tile.index(17, 7)] = 0.125f // RGB remains relevant even with zero alpha.
+            tile[tile.index(255, 19) + 2] = -0.5f
+            tile[tile.index(0, 0) + 3] = -0f
+            tile[tile.index(255, 255)] = -0f
+            val out = ShortArray(Tile.CHANNELS) { 123 }
+            val expected = ShortArray(Tile.CHANNELS)
+            tile.copyHalvesTo(expected)
+            assertEquals(7..19, tile.copyOccupiedRowsTo(out))
+            for (i in out.indices) {
+                val value = if (i / (Tile.SIZE * 4) in 7..19) expected[i] else 123.toShort()
+                if (value != out[i]) assertEquals(value, out[i], "precise=$precise channel=$i")
+            }
+        }
+    }
+
+    @Test fun occupiedRowsIgnoreValuesThatRoundToSignedZero() {
+        for (precise in listOf(false, true)) {
+            val tile = Tile(precise)
+            val midpoint = java.lang.Float.intBitsToFloat(0x33000000)
+            tile[0] = -0f
+            tile[tile.index(10, 20)] = midpoint
+            tile[tile.index(10, 200)] = -midpoint
+            tile[Tile.CHANNELS - 1] = Float.MIN_VALUE
+            val out = ShortArray(Tile.CHANNELS) { 123 }
+            assertEquals(IntRange.EMPTY, tile.copyOccupiedRowsTo(out))
+            assertTrue(out.all { it == 123.toShort() })
+            tile[tile.index(10, 30)] = Math.nextUp(midpoint)
+            tile[tile.index(10, 40)] = -Math.nextUp(midpoint)
+            assertEquals(30..40, tile.copyOccupiedRowsTo(out))
+            assertEquals(1.toShort(), out[tile.index(10, 30)])
+            assertEquals(0x8001.toShort(), out[tile.index(10, 40)])
+        }
+    }
+
+    @Test fun occupiedRowsIncludeFirstLastAndNonfiniteComponents() {
+        for (precise in listOf(false, true)) {
+            val tile = Tile(precise)
+            tile[0] = Float.NaN
+            tile[Tile.CHANNELS - 1] = Float.POSITIVE_INFINITY
+            val out = ShortArray(Tile.CHANNELS)
+            assertEquals(0..255, tile.copyOccupiedRowsTo(out))
+            assertTrue(Half.toFloat(out[0]).isNaN())
+            assertEquals(Float.POSITIVE_INFINITY, Half.toFloat(out.last()))
+        }
+    }
+
     @Test
     fun halfRoundsBothSidesOfEveryFiniteMidpoint() {
         for (lo in 0..0x7bff) {
