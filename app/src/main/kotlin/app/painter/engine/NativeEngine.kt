@@ -11,5 +11,12 @@ internal object NativeEngine {
         }
     }
 
+    /** Bounds are inclusive and local to one precise tile. Returns false without writing on invalid input. */
+    external fun stamp(
+        pixels: FloatArray, x0: Int, y0: Int, x1: Int, y1: Int,
+        centerX: Float, centerY: Float, radius: Float, inner: Float, peak: Float, opacity: Float,
+        red: Float, green: Float, blue: Float, texture: ByteArray?, mix: Int,
+    ): Boolean
+
     external fun maskAlpha(mask: Int, opacity: Int): Int
 }
