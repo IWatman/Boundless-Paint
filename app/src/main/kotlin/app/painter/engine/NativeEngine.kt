@@ -23,5 +23,7 @@ internal object NativeEngine {
         red: Float, green: Float, blue: Float, texture: ByteArray?, mix: Int,
     ): Boolean
 
+    external fun premultiplyRow(argb: IntArray, rgba: FloatArray): Boolean
+
     external fun maskAlpha(mask: Int, opacity: Int): Int
 }

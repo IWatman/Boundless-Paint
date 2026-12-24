@@ -265,11 +265,13 @@
     <string name="share_via">Поделиться рисунком через</string>
     <string name="share_failed">Не удалось поделиться рисунком</string>
     <string name="export_psd">Экспорт PSD…</string>
-    <string name="import_psd">Импорт PSD…</string>
+    <string name="import_psd">Импорт PSD / KRA…</string>
     <string name="psd_exported">PSD экспортирован</string>
     <string name="psd_export_failed">Не удалось экспортировать PSD</string>
     <string name="psd_imported">PSD импортирован</string>
-    <string name="psd_import_failed">Не удалось импортировать PSD</string>
+    <string name="psd_import_failed">Не удалось импортировать PSD или KRA. Для KRA нужно сводное изображение.</string>
+    <string name="kra_imported">KRA открыт одним слоем</string>
+    <string name="imported_kra_name">Импортированный KRA</string>
     <string name="imported_psd_name">Импортированный PSD</string>
     <string name="light_background">Светлый фон холста</string>
     <string name="double_tap_fit">Двойной тап — вписать</string>

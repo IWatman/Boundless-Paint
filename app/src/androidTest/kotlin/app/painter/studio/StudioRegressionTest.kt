@@ -195,6 +195,44 @@ class StudioRegressionTest {
     }
 
     @Test
+    fun importBySignatureOpensSeparateKraAndPsdProjects() = runBlocking {
+        val source = vm.encodePsd()
+        val bitmap = android.graphics.Bitmap.createBitmap(3, 2, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.setPixel(1, 0, 0x80ff0000.toInt())
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bytes).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("mimetype"))
+            zip.write("application/x-krita".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry("mergedimage.png"))
+            assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, zip))
+            zip.closeEntry()
+        }
+        bitmap.recycle()
+        val (kra, flattened) = vm.importArtwork("sample", bytes.toByteArray().inputStream())
+        assertTrue(flattened)
+        val (psd, flatPsd) = vm.importArtwork("original.psd", source.inputStream())
+        assertFalse(flatPsd)
+        assertNotEquals(kra, psd)
+        withContext(Dispatchers.Main) {
+            vm.openDocument(psd)
+            assertEquals(64, document().width)
+            vm.openDocument(kra)
+            val doc = document()
+            assertEquals("sample", doc.name)
+            assertEquals(3, doc.width)
+            assertEquals(2, doc.height)
+            assertFalse(doc.paper.visible)
+            assertEquals(1, doc.layerCount())
+            val pixel = FloatArray(4)
+            doc.activeRaster!!.pixels.getPixel(1, 0, pixel)
+            assertArrayEquals(floatArrayOf(128f / 255, 0f, 0f, 128f / 255), pixel, 0.001f)
+            doc.activeRaster!!.pixels.getPixel(0, 1, pixel)
+            assertArrayEquals(FloatArray(4), pixel, 0f)
+        }
+    }
+
+    @Test
     fun saveAndReopenKeepSuccessiveStrokesSelectionAndFilterLayer() {
         val doc = Document.create(64, 64)
         val layer = doc.activeRaster!!

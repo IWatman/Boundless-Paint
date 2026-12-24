@@ -8,6 +8,18 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeEngineTest {
+    @Test fun kritaPremultiplicationMatchesFallbackForAllAlphaAndChannelPairs() {
+        assertTrue(NativeEngine.available)
+        val native = FloatArray(1024)
+        val reference = FloatArray(1024)
+        for (alpha in 0..255) {
+            val src = IntArray(256) { alpha.shl(24) or (it shl 16) or ((255 - it) shl 8) or it }
+            assertTrue(NativeEngine.premultiplyRow(src, native))
+            app.painter.studio.premultiplyRow(src, reference)
+            org.junit.Assert.assertArrayEquals(reference, native, 0f)
+        }
+    }
+
     @Test fun kritaMaskMultiplicationCoversEveryPair() {
         assertTrue(NativeEngine.available)
         for (a in 0..255) for (b in 0..255) {

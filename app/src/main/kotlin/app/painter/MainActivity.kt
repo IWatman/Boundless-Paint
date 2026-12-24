@@ -158,23 +158,25 @@ private fun App(vm: StudioViewModel, updateVm: UpdateViewModel) {
     val resources = LocalResources.current
     val importPsd = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            }
-            if (bytes == null) {
+            try {
+                val (id, flattened) = withContext(Dispatchers.IO) {
+                    val resolver = context.contentResolver
+                    val name = runCatching {
+                        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+                    requireNotNull(resolver.openInputStream(uri)).use { vm.importArtwork(name, it) }
+                }
+                vm.openDocument(id)
+                screen = Screen.STUDIO
+                Toast.makeText(context, if (flattened) R.string.kra_imported else R.string.psd_imported, Toast.LENGTH_SHORT).show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 Toast.makeText(context, R.string.psd_import_failed, Toast.LENGTH_LONG).show()
-                return@launch
+            } catch (_: OutOfMemoryError) {
+                Toast.makeText(context, R.string.psd_import_failed, Toast.LENGTH_LONG).show()
             }
-            val fallbackName = "${resources.getString(R.string.imported_psd_name)}.psd"
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: fallbackName
-            runCatching { vm.importPsd(name, bytes) }
-                .onSuccess { id ->
-                    Toast.makeText(context, R.string.psd_imported, Toast.LENGTH_SHORT).show()
-                    runCatching { vm.openDocument(id) }.onSuccess { screen = Screen.STUDIO }
-                }
-                .onFailure {
-                    Toast.makeText(context, R.string.psd_import_failed, Toast.LENGTH_LONG).show()
-                }
         }
     }
 

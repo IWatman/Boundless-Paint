@@ -264,11 +264,13 @@
     <string name="share_via">Share drawing via</string>
     <string name="share_failed">Could not share the drawing</string>
     <string name="export_psd">Export PSD…</string>
-    <string name="import_psd">Import PSD…</string>
+    <string name="import_psd">Import PSD / KRA…</string>
     <string name="psd_exported">PSD exported</string>
     <string name="psd_export_failed">Could not export the PSD</string>
     <string name="psd_imported">PSD imported</string>
-    <string name="psd_import_failed">Could not import the PSD</string>
+    <string name="psd_import_failed">Could not import PSD or KRA. KRA requires a merged image.</string>
+    <string name="kra_imported">KRA imported as one layer</string>
+    <string name="imported_kra_name">Imported KRA</string>
     <string name="imported_psd_name">Imported PSD</string>
     <string name="light_background">Light canvas background</string>
     <string name="double_tap_fit">Double tap to fit</string>

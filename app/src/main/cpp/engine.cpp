@@ -95,3 +95,32 @@ Java_app_painter_engine_NativeEngine_stamp(
     if (grain) env->ReleaseByteArrayElements(texture, grain, JNI_ABORT);
     return JNI_TRUE;
 }
+
+// KRA merged images carry straight ARGB at the Bitmap boundary. Keep 16-bit precision
+// when converting to the editor's premultiplied tiles, including very low alpha.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_painter_engine_NativeEngine_premultiplyRow(
+    JNIEnv *env, jobject, jintArray argb, jfloatArray rgba) {
+    if (!argb || !rgba) return JNI_FALSE;
+    const int width = env->GetArrayLength(argb);
+    if (width <= 0 || width > 16384 || env->GetArrayLength(rgba) != width * 4) return JNI_FALSE;
+    jint *src = env->GetIntArrayElements(argb, nullptr);
+    if (!src) return JNI_FALSE;
+    jfloat *dst = env->GetFloatArrayElements(rgba, nullptr);
+    if (!dst) {
+        env->ReleaseIntArrayElements(argb, src, JNI_ABORT);
+        return JNI_FALSE;
+    }
+    for (int x = 0; x < width; ++x) {
+        const unsigned int c = static_cast<unsigned int>(src[x]);
+        const unsigned int alpha = UINT8_TO_UINT16(c >> 24);
+        for (int i = 0; i < 3; ++i) {
+            const unsigned int channel = UINT8_TO_UINT16((c >> (16 - 8 * i)) & 255u);
+            dst[4 * x + i] = UINT16_MULT(channel, alpha) / 65535.f;
+        }
+        dst[4 * x + 3] = alpha / 65535.f;
+    }
+    env->ReleaseFloatArrayElements(rgba, dst, 0);
+    env->ReleaseIntArrayElements(argb, src, JNI_ABORT);
+    return JNI_TRUE;
+}

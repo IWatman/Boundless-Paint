@@ -5346,18 +5346,37 @@ class StudioViewModel(
         out.toByteArray()
     }
 
-    /**
-     * Imports a PSD as a new project (raster layers, names, opacity and blend modes) and returns its id.
-     * The caller opens the returned project.
-     */
-    suspend fun importPsd(fileName: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
-        val imported = PsdIO.read(java.io.ByteArrayInputStream(bytes))
-        imported.name = fileName.substringBeforeLast('.').ifBlank { uiString(R.string.imported_psd_name) }
-        val dir = store.dirFor(imported.id)
-        ioLock.withLock { ProjectIO.save(imported, dir, null) }
-        refreshProjects()
-        imported.id
-    }
+    /** Detect by signature because document providers can return opaque IDs without extensions. */
+    internal suspend fun importArtwork(fileName: String, input: java.io.InputStream): Pair<String, Boolean> =
+        withContext(Dispatchers.IO) {
+            val stream = input.buffered()
+            stream.mark(4)
+            val signature = java.io.DataInputStream(stream).readInt()
+            stream.reset()
+            val flattened = signature == 0x504b0304 // ZIP local header
+            val imported = when (signature) {
+                0x38425053 -> PsdIO.read(stream) // 8BPS
+                0x504b0304 -> {
+                    val bitmap = KraImport.decode(stream, getApplication<Application>().cacheDir)
+                    try {
+                        Document.create(bitmap.width, bitmap.height, layerName = defaultLayerName(1)).also {
+                            it.paper.visible = false
+                            it.activeRaster!!.pixels = kraToGrid(bitmap)
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                else -> throw java.io.IOException("Unsupported document")
+            }
+            imported.name = fileName.substringBeforeLast('.').ifBlank {
+                uiString(if (flattened) R.string.imported_kra_name else R.string.imported_psd_name)
+            }
+            val dir = store.dirFor(imported.id)
+            ioLock.withLock { ProjectIO.save(imported, dir, null) }
+            refreshProjects()
+            imported.id to flattened
+        }
 
     override fun startExport(options: ExportOptions) = afterPaint {
         pendingExport = options

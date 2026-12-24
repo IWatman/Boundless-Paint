@@ -66,6 +66,33 @@ fun bitmapToGrid(bmp: Bitmap): TileGrid {
     return grid
 }
 
+internal fun kraToGrid(bmp: Bitmap): TileGrid {
+    val grid = TileGrid(bmp.width, bmp.height)
+    val pixels = IntArray(bmp.width)
+    val row = FloatArray(bmp.width * 4)
+    val native = app.painter.engine.NativeEngine
+    for (y in 0 until bmp.height) {
+        bmp.getPixels(pixels, 0, bmp.width, 0, y, bmp.width, 1)
+        if (!native.available || !native.premultiplyRow(pixels, row)) premultiplyRow(pixels, row)
+        for (x in pixels.indices) {
+            val i = x * 4
+            if (row[i + 3] > 0f) grid.setPixel(x, y, row[i], row[i + 1], row[i + 2], row[i + 3])
+        }
+    }
+    return grid
+}
+
+internal fun premultiplyRow(pixels: IntArray, row: FloatArray) {
+    for ((x, color) in pixels.withIndex()) {
+        val alpha = color ushr 24
+        for (i in 0..2) {
+            val value = (color ushr (16 - 8 * i)) and 255
+            row[4 * x + i] = ((value * alpha * 257 + 127) / 255) / 65535f
+        }
+        row[4 * x + 3] = alpha / 255f
+    }
+}
+
 object DefaultPalette {
     val colors: List<Rgba> = listOf(
         0x000000, 0x404040, 0x808080, 0xC0C0C0, 0xFFFFFF, 0x7A1F1F,
