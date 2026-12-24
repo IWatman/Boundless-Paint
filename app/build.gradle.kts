@@ -24,6 +24,13 @@ val keystoreProperties: Properties? = if (keystorePropertiesFile.isFile) {
 
 android {
     namespace = "app.painter"
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
@@ -31,6 +38,7 @@ android {
     defaultConfig {
         applicationId = "app.painter.experimental"
         minSdk = 29
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersion

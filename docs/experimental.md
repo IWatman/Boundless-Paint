@@ -11,3 +11,11 @@ The existing 0.9.0 stable checker examines only the first non-draft entry. It ca
 ## Measurements
 
 Run BrushCoverageTest on a dedicated device. Capture the latest 92 BrushBaseline JSON lines from the current instrumentation run using adb logcat in raw mode. Use `python tools/brush_baseline.py run.jsonl --baseline earlier.jsonl` to compare output. The elapsed time includes engine begin, add and end for a 51-point stroke. It excludes pixel verification and frame presentation. Heap readings are samples of the process, including any previous allocations. Use the same device, build configuration and input sizes for comparisons.
+
+## Native dependency boundary
+
+The reference is [Krita v5.2.9](https://invent.kde.org/graphics/krita/-/tree/ac6cae86d02ce033e81f20f70fdda10aa4fd8dfb). The CMake target chain goes from kritadefaultpaintops_static through kritalibpaintop to kritaui, kritalibbrush and kritawidgetutils. The brush library needs kritaimage, Qt5 SVG, lager and kritamultiarch. kritapigment also links KF5 I18n and ConfigCore, Qt Core, Gui and Xml. A standalone arm64 Android API 29 Clang probe on kis_brushop.cpp stops at the generated kritapaintop_export.h. The isolated circle mask generator needs QDomDocument. Simply compiling those files into the Compose app cannot replace the upstream Qt/KF build.
+
+This branch takes the lightweight route. Android NDK r28c and CMake 3.22.1 compile Krita's LGPL KoIntegerMaths.h in a small JNI library. Only a terminal blank line was removed. Its multiplication is checked against all 65,536 pairs of byte values. This is a subset of Krita's pixel math, not the upstream painting application. See the notice and license packaged in assets/licenses. No upstream brushes, icons or presets are bundled.
+
+On the Android 14 x86_64 emulator the initial two 92-case runs had matching fingerprints, with median engine times of 52.244 and 51.090 ms per complete test stroke. The second run sampled up to 118.0 MiB of Java and 4.9 MiB of native allocations.

@@ -1,0 +1,7 @@
+Krita 5.2.9, KoIntegerMaths.h, copyright 2005 Adrian Page.
+LGPL-2.0-or-later. See Krita-LGPL-2.0-or-later.txt alongside this notice.
+Upstream https://invent.kde.org/graphics/krita/-/blob/ac6cae86d02ce033e81f20f70fdda10aa4fd8dfb/libs/pigment/KoIntegerMaths.h
+This experimental Android app builds that header into libpaint_engine.so.
+Corresponding source and build scripts https://github.com/IWatman/Boundless-Paint/tree/krita-engine/app/src/main/cpp
+To rebuild with a modified header, check out the matching release tag, replace
+app/src/main/cpp/krita/KoIntegerMaths.h and run ./gradlew :app:assembleDebug.

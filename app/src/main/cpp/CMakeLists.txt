@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(paint_engine LANGUAGES CXX)
+add_library(paint_engine SHARED engine.cpp)
+target_compile_features(paint_engine PRIVATE cxx_std_17)
+target_compile_options(paint_engine PRIVATE -Wall -Wextra -Werror -ffp-contract=off -fvisibility=hidden)
