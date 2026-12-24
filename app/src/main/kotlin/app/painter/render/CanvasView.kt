@@ -273,6 +273,16 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
+    /** Display-only input received since the last exact batch. Never read a worker-owned tile here. */
+    internal fun showRasterTrail(trail: List<app.painter.core.stroke.WetTip>, eventMs: Long) {
+        val id = previewLayerId ?: return
+        if (trail.isEmpty() && !forecastVisible) return
+        removeCallbacks(expireForecast)
+        forecastVisible = trail.isNotEmpty()
+        renderer.postPreview(id, emptyList(), trail = trail, eventMs = eventMs)
+        requestRender()
+    }
+
     private var forecastVisible = false
     private val expireForecast = Runnable {
         forecastVisible = false

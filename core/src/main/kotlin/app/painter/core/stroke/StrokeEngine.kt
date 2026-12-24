@@ -499,6 +499,25 @@ class StrokeEngine(
         return wet.pendingPreview
     }
 
+    /** Coarse coverage between received samples. This only reads stroke constants while a worker draws. */
+    fun rasterFeedback(from: InputPoint, to: InputPoint): WetTip? {
+        if (from.predicted || to.predicted || directToLayer || inert || layer == null || frameWatercolor ||
+            options.clip != null || stages.isNotEmpty() || options.copies.transforms.isNotEmpty() ||
+            options.copies.domain != null || params.special != null || params.head.color || params.head.dots ||
+            params.spacing > 0.5f || params.smoothing > 20f || params.smoothingSpeed > 0f ||
+            params.taperStart > 0f || params.taperEnd > 0f || params.head.aspect != 0f ||
+            !to.x.isFinite() || !to.y.isFinite() || !from.x.isFinite() || !from.y.isFinite() ||
+            !to.pressure.isFinite() || (mode != StrokeMode.PAINT && mode != StrokeMode.ERASE)) return null
+        val pressure = if (to.isStylus) to.pressure.coerceIn(0f, 1f) else 1f
+        val radius = params.sizeAt(pressure) * 0.5f
+        // Textured and bitmap tips only suggest the centre of the trail.
+        val grain = params.texture != null || params.head.source != HeadSource.ROUND
+        val opacity = params.flowAt(pressure) * color.a * if (grain) 0.25f else 0.65f
+        if (!radius.isFinite() || radius <= 0f || !opacity.isFinite() || opacity <= 0f) return null
+        val start = if (kotlin.math.hypot(to.x - from.x, to.y - from.y) > 2f * radius + 64f) to else from
+        return WetTip(start.x, start.y, to.x, to.y, radius.coerceAtMost(512f), color.copy(a = opacity.coerceAtMost(1f)))
+    }
+
     /** Optional visual extension only. Never feed this endpoint into the dab pipeline. */
     fun predictedTip(real: InputPoint, ahead: InputPoint): WetTip? {
         if (!active || !real.isStylus || real.predicted || !ahead.predicted ||

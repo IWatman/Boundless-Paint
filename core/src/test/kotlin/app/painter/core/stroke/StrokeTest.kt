@@ -19,6 +19,25 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
 class StrokeTest {
+    @Test fun delayedRasterFeedbackDoesNotMutateTheStroke() {
+        val first = InputPoint(40f, 50f, timeMs = 10L, isStylus = true)
+        val next = first.copy(x = 75f, timeMs = 20L)
+        for (mode in listOf(StrokeMode.PAINT, StrokeMode.ERASE)) {
+            val doc = Document.create(128, 128)
+            val engine = StrokeEngine(doc, doc.activeId!!, BrushParams(size = 64f, smoothing = 0f), Rgba.WHITE, mode)
+            engine.begin(first)
+            val copy = engine.buffer.copy()
+            val tip = assertNotNull(engine.rasterFeedback(first, next))
+            assertEquals(75f, tip.x)
+            assertNull(engine.rasterFeedback(first, next.copy(predicted = true)))
+            assertNull(engine.rasterFeedback(first, next.copy(x = Float.NaN)))
+            assertEquals(copy.keys(), engine.buffer.keys())
+            for (key in copy.keys()) assertTrue(copy.get(key)!!.contentEquals(engine.buffer.get(key)!!))
+            engine.cancel()
+            assertTrue(doc.activeRaster!!.pixels.keys().isEmpty())
+        }
+    }
+
     @Test fun speculativeTipNeverEntersStrokeOrHistory() {
         val real = InputPoint(250f, 60f, timeMs = 10L, isStylus = true)
         val ahead = real.copy(x = 320f, timeMs = 16L, predicted = true)

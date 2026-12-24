@@ -899,6 +899,9 @@ class StudioViewModel(
         val watercolor = brush.params.special is WatercolorParams
         backgroundRaster = !watercolor && !engine.directToLayer && layer != null &&
             layer !is VectorLayer && stages.isEmpty() && !guides.symmetry.on && !doc.selection.active
+        rasterTrail = if (backgroundRaster && canvas != null) {
+            app.painter.render.RasterTrail(p, engine::rasterFeedback)
+        } else null
         strokeBatchAtVsync = !watercolor && (backgroundRaster || brush.params.size >= 200f)
         previewQuality.reset()
         frameBudget = (1e9 / (canvas?.display?.refreshRate ?: 60f).coerceIn(30f, 240f)).toLong()
@@ -965,18 +968,22 @@ class StudioViewModel(
     private var strokeBatchAtVsync = false
     private var backgroundRaster = false
     private var rasterBatch: RasterBatch? = null
+    private var rasterTrail: app.painter.render.RasterTrail? = null
 
     private fun finishRasterBatch(preview: Boolean) {
         val task = rasterBatch ?: return
         rasterBatch = null
         try {
             val cost = task.join()
+            rasterTrail?.retire(task.samples.count { !it.predicted })
             if (task.engine !== stroke || !preview) return
             val start = System.nanoTime()
             val real = task.samples.lastOrNull { !it.predicted }
             val ahead = task.samples.lastOrNull()?.takeIf { it.predicted }
             val tip = if (real != null && ahead != null) task.engine.predictedTip(real, ahead) else null
             flushStroke(task.engine, real?.timeMs ?: -1L, tip)
+            val remaining = rasterTrail?.snapshot().orEmpty()
+            if (remaining.isNotEmpty() || tip == null) canvas?.showRasterTrail(remaining, -1)
             val upload = System.nanoTime() - start
             if (PaintMetrics.enabled) PaintMetrics.brush(cost)
             previewQuality.observe(cost + upload, frameBudget)
@@ -1051,6 +1058,11 @@ class StudioViewModel(
         } else if (view != null && strokeBatchAtVsync && !strokeOnMask) {
             if (queuedStrokePoints.lastOrNull()?.predicted == true) queuedStrokePoints.removeAt(queuedStrokePoints.lastIndex)
             queuedStrokePoints.addAll(points)
+            rasterTrail?.let { trail ->
+                trail.add(points)
+                val display = trail.snapshot()
+                if (display.isNotEmpty()) view.showRasterTrail(display, points.lastOrNull { !it.predicted }?.timeMs ?: -1L)
+            }
             if (backgroundRaster) startRasterBatch(engine)
             if (rasterBatch != null || queuedStrokePoints.isNotEmpty()) scheduleStrokeFrame()
         } else {
@@ -1106,6 +1118,7 @@ class StudioViewModel(
         val timing = strokeTiming
         val penUpStart = if (timing != null) System.nanoTime() else 0L
         drainStrokePoints(engine, preview = false)
+        rasterTrail = null
         if (stroke !== engine) return
         val pending = pendingVectorStroke
         pendingVectorStroke = null
@@ -1248,6 +1261,7 @@ class StudioViewModel(
     private fun discardStrokePoints() {
         finishRasterBatch(preview = false)
         backgroundRaster = false
+        rasterTrail = null
         if (strokeFramePosted) canvas?.removeCallbacks(strokeFrame)
         strokeFramePosted = false
         queuedStrokePoints.clear()
