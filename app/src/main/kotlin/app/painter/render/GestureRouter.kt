@@ -1,6 +1,7 @@
 package app.painter.render
 
 import android.util.Log
+import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -85,6 +86,8 @@ class GestureRouter(private val view: View, private val host: Host) {
      * change of the hover events' button state.
      */
     private var observedPenButtons = 0
+    private var keyedPenButtons = 0
+    private var motionPenButtons = 0
     private var penDeviceId: Int? = null
     /** `eventTime` the pen last left hover, −1 while that never happened (see [FingerGate.HOVER_REJECT_MS]). */
     private var hoverLeftAt = -1L
@@ -112,8 +115,6 @@ class GestureRouter(private val view: View, private val host: Host) {
 
     /** Hold action armed by a stylus button press, [PenAction.NONE] while no such button is down. */
     private var penHold = PenAction.NONE
-    /** `eventTime` of the last button click, so a touch with the same button held does not fire it twice. */
-    private var lastPenClick = 0L
     /** `eventTime` of the last eyedropper sample; samples of a drag are throttled to [PICK_INTERVAL_MS]. */
     private var lastPick = 0L
 
@@ -245,7 +246,62 @@ class GestureRouter(private val view: View, private val host: Host) {
     }
 
     /** Aborts any gesture in progress (cancels an active stroke). */
-    fun reset() = onCancel()
+    fun reset() {
+        onCancel()
+        clearPenButtons()
+    }
+
+    /** Focus changes can swallow key-up, but must not discard an in-progress drawing. */
+    internal fun clearPenButtons() {
+        keyedPenButtons = 0
+        motionPenButtons = 0
+        observedPenButtons = 0
+        penHold = PenAction.NONE
+        penHovering = false
+        hoverLeftAt = -1L
+    }
+
+    /** Android 14 pens may deliver their buttons only as keys, including while in contact. */
+    internal fun onPenKey(event: KeyEvent): Boolean {
+        val bit = when (event.keyCode) {
+            KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> MotionEvent.BUTTON_STYLUS_PRIMARY
+            KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> MotionEvent.BUTTON_STYLUS_SECONDARY
+            else -> return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
+        penSeen = true
+        if (PaintMetrics.enabled) trace("pen key bit=$bit action=${event.action} repeat=${event.repeatCount}")
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (event.repeatCount > 0) return true
+            keyedPenButtons = keyedPenButtons or bit
+        } else {
+            keyedPenButtons = keyedPenButtons and bit.inv()
+            // Some drivers never send a matching motion release after a key release.
+            motionPenButtons = motionPenButtons and bit.inv()
+        }
+        dispatchPenClick(updatePenButtons(), event.eventTime)
+        return true
+    }
+
+    private fun normalizedPenButtons(buttons: Int): Int {
+        var result = 0
+        if (buttons and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY) != 0)
+            result = result or MotionEvent.BUTTON_STYLUS_PRIMARY
+        if (buttons and (MotionEvent.BUTTON_STYLUS_SECONDARY or MotionEvent.BUTTON_TERTIARY) != 0)
+            result = result or MotionEvent.BUTTON_STYLUS_SECONDARY
+        return result
+    }
+
+    private fun updatePenButtons(): PenAction {
+        val buttons = motionPenButtons or keyedPenButtons
+        if (PaintMetrics.enabled && buttons != observedPenButtons) {
+            trace("pen buttons motion=$motionPenButtons key=$keyedPenButtons")
+        }
+        val pressed = buttons and observedPenButtons.inv()
+        observedPenButtons = buttons
+        penHold = penButtons.holdAction(MotionEvent.TOOL_TYPE_STYLUS, buttons)
+        return penButtons.clickAction(MotionEvent.TOOL_TYPE_STYLUS, pressed)
+    }
 
     /**
      * Pen hover ([hovering] = ACTION_HOVER_ENTER/MOVE, else ACTION_HOVER_EXIT): only the palm rule of
@@ -259,14 +315,13 @@ class GestureRouter(private val view: View, private val host: Host) {
         if (hovering != penHovering) trace("pen hover ${if (hovering) "enter" else "exit"}")
         penHovering = hovering
         if (!hovering) hoverLeftAt = e.eventTime
-        val buttons = e.buttonState
-        if (buttons != observedPenButtons) onHoverButtons(tool, buttons, e.eventTime)
+        onHoverButtons(tool, e.buttonState, e.eventTime)
     }
 
     /** Pen buttons of a hovering pen changed to [buttons]: arms the hold action and fires the click of a new press. */
     private fun onHoverButtons(tool: Int, buttons: Int, time: Long) {
         val click = readPenButtons(tool, buttons)
-        if (click != PenAction.NONE && state == State.IDLE) fireClick(click, time)
+        dispatchPenClick(click, time)
     }
 
     private fun isPen(tool: Int): Boolean =
@@ -539,9 +594,9 @@ class GestureRouter(private val view: View, private val host: Host) {
         }
         if (state != State.IDLE && e.deviceId != penDeviceId) return
         val buttons = if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
-            e.buttonState or e.actionButton
+            normalizedPenButtons(e.buttonState) or normalizedPenButtons(e.actionButton)
         } else {
-            e.buttonState and e.actionButton.inv()
+            normalizedPenButtons(e.buttonState) and normalizedPenButtons(e.actionButton).inv()
         }
         val click = readPenButtons(tool, buttons)
         dispatchPenClick(click, e.eventTime)
@@ -550,10 +605,8 @@ class GestureRouter(private val view: View, private val host: Host) {
     /** A press may arrive as a generic button event or as a new bit on a touch sample. */
     private fun readPenButtons(tool: Int, buttons: Int): PenAction {
         if (!isPen(tool)) return PenAction.NONE
-        val pressed = buttons and observedPenButtons.inv()
-        observedPenButtons = buttons
-        penHold = penButtons.holdAction(tool, buttons)
-        return penButtons.clickAction(tool, pressed)
+        motionPenButtons = normalizedPenButtons(buttons)
+        return updatePenButtons()
     }
 
     private fun handleContactButtons(e: MotionEvent): Boolean {
@@ -568,9 +621,14 @@ class GestureRouter(private val view: View, private val host: Host) {
         when (state) {
             State.IDLE -> Unit
             State.STROKE -> {
-                traceStroke("cancel(pen button)")
-                host.listener?.onStrokeCancel()
                 state = State.IGNORE
+                if (click == PenAction.UNDO) {
+                    traceStroke("cancel(pen undo)")
+                    host.listener?.onStrokeCancel()
+                    return true
+                }
+                traceStroke("end(pen button)")
+                host.listener?.onStrokeEnd()
             }
             State.TOOL -> {
                 host.listener?.onToolCancel()
@@ -598,7 +656,7 @@ class GestureRouter(private val view: View, private val host: Host) {
 
     /** Hold action of pointer 0 in [e]: its own button state now, or a button pressed earlier in hover. */
     private fun penAction(tool: Int, e: MotionEvent): PenAction {
-        val now = penButtons.action(tool, e.buttonState)
+        val now = penButtons.action(tool, normalizedPenButtons(e.buttonState) or keyedPenButtons)
         if (now != PenAction.NONE) return now
         return if (tool == MotionEvent.TOOL_TYPE_STYLUS) penHold else PenAction.NONE
     }
@@ -610,10 +668,10 @@ class GestureRouter(private val view: View, private val host: Host) {
     private fun penClick(tool: Int, e: MotionEvent): Boolean {
         if (!isPen(tool)) return false
         val pressed = readPenButtons(tool, e.buttonState)
-        if (penButtons.clickAction(tool, e.buttonState) == PenAction.NONE) return false
+        if (penButtons.clickAction(tool, observedPenButtons) == PenAction.NONE) return false
         state = State.IGNORE
-        // A touch right after the same button fired in hover must not undo twice.
-        if (pressed != PenAction.NONE && e.eventTime - lastPenClick > CLICK_DEBOUNCE_MS) {
+        // A held button already fired through a key or hover; only its rising edge fires here.
+        if (pressed != PenAction.NONE) {
             fireClick(pressed, e.eventTime)
         }
         return true
@@ -621,8 +679,7 @@ class GestureRouter(private val view: View, private val host: Host) {
 
     /** Fires a click action of a pen button: undo, redo or the brush browser (§4.3 "Button actions"). */
     private fun fireClick(click: PenAction, time: Long) {
-        lastPenClick = time
-        trace("pen button ${click.name}")
+        trace("pen button ${click.name} at=$time")
         when (click) {
             PenAction.UNDO -> host.listener?.onUndoGesture()
             PenAction.REDO -> host.listener?.onRedoGesture()
@@ -804,8 +861,6 @@ class GestureRouter(private val view: View, private val host: Host) {
         )
         /** Minimum interval between two eyedropper samples of one pen drag. */
         const val PICK_INTERVAL_MS = 40L
-        /** Window after a pen button click in which a touch with the same button does not fire it again. */
-        const val CLICK_DEBOUNCE_MS = 400L
         private const val MAX_IDS = 32
         private const val TRACE_TAG = "PainterInput"
     }

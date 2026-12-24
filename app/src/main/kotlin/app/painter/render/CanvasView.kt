@@ -3,6 +3,7 @@ package app.painter.render
 import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLSurfaceView
+import android.view.KeyEvent
 import android.view.MotionEvent
 import app.painter.core.blend.BlendMode
 import app.painter.core.doc.Document
@@ -313,6 +314,13 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     /** Cancels any gesture still in progress when the studio releases this view. */
     fun cancelInput() = router.reset()
 
+    internal fun onPenKey(event: KeyEvent): Boolean = router.onPenKey(event)
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) router.clearPenButtons()
+    }
+
     /**
      * Pen-in-the-air events (hover and pen buttons) taken from the activity before Compose dispatches them:
      * Compose hands an embedded view only some hover events, and Android 14 drops the hover
@@ -328,6 +336,7 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
     }
 
     override fun onDetachedFromWindow() {
+        router.reset()
         if (active === this) active = null
         super.onDetachedFromWindow()
     }
