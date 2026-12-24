@@ -51,7 +51,7 @@ data class StrokeOptions(
     /** The interactive canvas schedules watercolor previews on its own frame clock. */
     val frameWatercolor: Boolean = false,
     val adaptiveStabilization: Boolean = false,
-    val roundStamp: RoundStamp? = null,
+    val maskStamp: MaskStamp? = null,
 )
 
 /** What a stroke edits. */

@@ -1,13 +1,13 @@
-# Boundless Paint
+# Boundless Paint Experimental
 
 <img src="docs/icon.png" width="128" alt="Boundless Paint icon">
 
-Bitmap painting editor for Android tablets. The feature set is the union of Infinite Painter and ibisPaint; the interface follows the Infinite Painter scheme. The implementation is our own, from scratch, under clean-room rules ([00-clean-room/PROCESS.md](00-clean-room/PROCESS.md)).
+This Android tablet editor is the experimental `krita-engine` branch. It keeps the Boundless Paint interface and project model. The Android NDK library uses selected Krita pixel math alongside our tile renderer. See [implementation, tests and limitations](docs/experimental.md). The [main branch](https://github.com/IWatman/Boundless-Paint/tree/main) contains the stable application.
 
 The app is completely free: no subscriptions, ads, watermarks or paid features.
 
-[![Release](https://img.shields.io/github/v/release/IWatman/Boundless-Paint?label=release)](https://github.com/IWatman/Boundless-Paint/releases)
-[![CI](https://github.com/IWatman/Boundless-Paint/actions/workflows/ci.yml/badge.svg)](https://github.com/IWatman/Boundless-Paint/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/IWatman/Boundless-Paint?label=stable)](https://github.com/IWatman/Boundless-Paint/releases)
+[![CI](https://github.com/IWatman/Boundless-Paint/actions/workflows/ci.yml/badge.svg?branch=krita-engine)](https://github.com/IWatman/Boundless-Paint/actions/workflows/ci.yml)
 ![Android](https://img.shields.io/badge/Android-10%2B-3DDC84)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF)
 
@@ -67,15 +67,15 @@ Full plan: [spec/ROADMAP.md](spec/ROADMAP.md), the finished M2 plan: [spec/PLAN-
 
 ## Installation
 
-1. Download `boundless-paint-X.Y.Z.apk` from the [latest release](https://github.com/IWatman/Boundless-Paint/releases).
-2. Open the file on the device and allow installation from this source. Android 10 or newer and OpenGL ES 3 support are required.
-3. Further updates: the "Updates" button on the app's home screen.
+The experimental app has separate private storage and installs alongside stable. It requires Android 10+, OpenGL ES 3 and an arm64-v8a or x86_64 device.
 
-> Releases from 0.1.1 on are signed with the same key and update each other in place. Version 0.1.0 used a different key: if it is installed, uninstall it once.
+1. For a signed experimental build, look for a `krita-X.Y.Z-alpha.N` prerelease under [Releases](https://github.com/IWatman/Boundless-Paint/releases). Branch pushes alone do not publish one.
+2. Install its `boundless-paint-experimental-X.Y.Z-alpha.N.apk`. Use the Updates button on Home for newer signed experimental APKs.
+3. For testing before the first prerelease, use a local build. The CI debug artifact has a different signing key. Export your work before switching signing keys.
 
 ## Building from source
 
-Windows, JDK 21 and the Android SDK (platform 37.1) are required. All other tools (Gradle, emulator, Python environment) live locally in the project folder, in `.tools/` and `.venv/`.
+Windows, JDK 21 and the Android SDK (platform 37.1, NDK 28.2.13676358 and CMake 3.22.1) are required. All other tools (Gradle, emulator, Python environment) live locally in the project folder, in `.tools/` and `.venv/`.
 
 ```powershell
 . .\tools\env.ps1                                   # session environment variables
@@ -85,7 +85,7 @@ Windows, JDK 21 and the Android SDK (platform 37.1) are required. All other tool
 .\.venv\Scripts\python tools\gen_assets.py --check  # check the procedural brush assets
 ```
 
-Releases are built by GitHub Actions: bump the default `appVersion` in `app/build.gradle.kts`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow signs the APK with the key from the repository secrets and publishes it on GitHub Releases, where the in-app updater finds it. Local release builds read the key from `~/.painter/keystore.properties` (or the path in `PAINTER_KEYSTORE_PROPERTIES`); it never enters the repository.
+Only an experimental tag triggers the [prerelease workflow](.github/workflows/release.yml). See [channel and version rules](docs/experimental.md#github-updates). Local release builds read the key from `~/.painter/keystore.properties` (or the path in `PAINTER_KEYSTORE_PROPERTIES`); it never enters the repository.
 
 ## Project layout
 
@@ -95,16 +95,16 @@ Releases are built by GitHub Actions: bump the default `appVersion` in `app/buil
 | `adjustments/` | Color corrections, lookup tables and parameter codecs. Depends on `graphics` |
 | `core/` | Pure Kotlin document model, history, brush engine, blend modes, selections, transforms, fills, guides, project format. Covered by JVM tests |
 | `app/` | Android app: canvas on OpenGL ES 3 (layer compositing, masks, adjustments), input and gesture handling, UI on Jetpack Compose, updates |
-| `.github/` | CI (unit tests and debug build on every push) and the release workflow (signed APK on a `v*` tag) |
+| `.github/` | CI (unit tests and debug build on every push) and the release workflow (signed APK on a `krita-*-alpha.*` tag) |
 | `tools/` | Environment, QA helper for the emulator, procedural asset generator and brush catalog (`tools/catalog`) |
 | `features/` | Infinite Painter and ibisPaint functionality across 27 areas, described in our own words |
 | `spec/` | Specifications: UI shell, feature map, decisions, brush engine, formats, tool specs by milestone |
 
 Key decisions:
-- **Raster:** brush dabs and raster operations are computed on the CPU in `core`, in parallel by tiles; the GPU handles compositing and previews. A dedicated test checks that GPU compositing matches the CPU reference.
+- **Raster** uses CPU tiles with an optional native path for eligible masks. The GPU handles compositing and previews. A dedicated test checks that GPU compositing matches the CPU reference.
 - **Project format:** a folder with `manifest.json` and tiles in LZ4, export to `.pnt` (ZIP).
 - **Assets:** all brush heads and textures are generated by code ([tools/gen_assets.py](tools/gen_assets.py)); there are no third-party images.
 
-## Clean-room
+## Code and assets
 
-The project reproduces the functionality of existing apps, but not their code or resources. Feature descriptions are gathered from public sources ([00-clean-room/SOURCES.md](00-clean-room/SOURCES.md)) and retold in our own words. Names, parameters, algorithms and assets are our own. Decompilation and copying are forbidden.
+The base project follows the [original process](00-clean-room/PROCESS.md). This experimental branch also builds one third-party header from Krita. The [notice](app/src/main/assets/licenses/Krita-NOTICE.txt) and [LGPL license](app/src/main/assets/licenses/Krita-LGPL-2.0-or-later.txt) accompany the source and APK. The application does not bundle Krita presets, icons or the Qt interface.

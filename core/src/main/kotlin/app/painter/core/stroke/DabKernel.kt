@@ -53,10 +53,11 @@ interface DabKernel {
 }
 
 /** Optional native backend. Return false without writing to ask for the reference implementation. */
-fun interface RoundStamp {
+fun interface MaskStamp {
     fun render(
         pixels: FloatArray, left: Int, top: Int, right: Int, bottom: Int,
         cx: Float, cy: Float, radius: Float, inner: Float, peak: Float, opacity: Float, dab: Dab,
+        glaze: Float, mask: FloatArray?, width: Int, height: Int, cs: Float, sn: Float, depth: Float,
     ): Boolean
 }
 
@@ -117,7 +118,7 @@ class MaskKernel(
     private val ignoreOpacity: Boolean = false,
     private val colorShift: ColorShift? = null,
     private val seed: Long = 0L,
-    private val roundStamp: RoundStamp? = null,
+    private val maskStamp: MaskStamp? = null,
 ) : DabKernel {
     override val createsTiles: Boolean get() = op == MaskOp.OVER
 
@@ -164,19 +165,6 @@ class MaskKernel(
         val rIn2 = rIn * rIn
         val rad2 = radius * radius
         val circle = head == null && dab.sx == 1f && dab.sy == 1f
-        if (roundStamp != null && circle && antialias && ceiling && op == MaskOp.OVER &&
-            glaze == 0f && clip == null && clipValue == 1f && colorShift == null && !ignoreOpacity &&
-            (tex == null || texImage == null || dab.texDepth <= 0f) &&
-            (px1 - px0 + 1) * (py1 - py0 + 1) >= 4096 &&
-            cx - baseX + baseX == cx && cy - baseY + baseY == cy
-        ) {
-            val storage = tile.borrowPreciseChannels()
-            if (storage != null && roundStamp.render(storage, px0, py0, px1, py1, cx - baseX,
-                    cy - baseY, radius, rIn, peak, dab.opacity, dab)) {
-                tile.markDirty()
-                return
-            }
-        }
         val cs = cos(dab.angle)
         val sn = sin(dab.angle)
         val isx = 1f / dab.sx
@@ -186,6 +174,21 @@ class MaskKernel(
         val level = pyr?.level(dEff * min(dab.sx, dab.sy)) ?: 0
         val invD = 1f / dEff
         val kDepth = if (depth > 0f) (depth * (1f - dab.pressure)).coerceIn(0f, 0.999f) else 0f
+        if (maskStamp != null && (circle || pyr != null) && antialias && ceiling && op == MaskOp.OVER &&
+            clip == null && clipValue == 1f && colorShift == null && !ignoreOpacity &&
+            (tex == null || texImage == null || dab.texDepth <= 0f) &&
+            (px1 - px0 + 1) * (py1 - py0 + 1) >= 4096 &&
+            cx - baseX + baseX == cx && cy - baseY + baseY == cy
+        ) {
+            val storage = tile.borrowPreciseChannels()
+            val mip = pyr?.mip(level)
+            if (storage != null && maskStamp.render(storage, px0, py0, px1, py1, cx - baseX,
+                    cy - baseY, radius, rIn, peak, dab.opacity, dab, glaze, mip?.mask,
+                    mip?.w ?: 0, mip?.h ?: 0, cs, sn, kDepth)) {
+                tile.markDirty()
+                return
+            }
+        }
         val opac = if (ignoreOpacity) 1f else dab.opacity
         val r = dab.r
         val g = dab.g

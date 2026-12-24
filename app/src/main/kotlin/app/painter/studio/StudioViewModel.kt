@@ -899,7 +899,7 @@ class StudioViewModel(
             StrokeOptions(
                 stages = stages, copies = copies, clip = doc.selection.coverageOrNull(), frameWatercolor = layer != null,
                 // Vector replay must continue to use its original, document-defined smoothing.
-                roundStamp = if (layer == null || layer is VectorLayer) null else app.painter.engine.NativeEngine.round,
+                maskStamp = if (layer == null || layer is VectorLayer) null else app.painter.engine.NativeEngine.mask,
                 adaptiveStabilization = layer != null && layer !is VectorLayer && s.stylusSettings.adaptiveStabilization,
             ),
         )

@@ -54,6 +54,7 @@ internal class MipLevel(val w: Int, val h: Int, val mask: FloatArray, val rgba: 
  */
 class HeadPyramid internal constructor(private val levels: Array<MipLevel>, private val srcSize: Int) {
     val levelCount: Int get() = levels.size
+    internal fun mip(level: Int): MipLevel = levels[level]
 
     /** Mip level for dab diameter [d]: `clamp(floor(log2(srcSize / d)), 0, max)`. */
     fun level(d: Float): Int {

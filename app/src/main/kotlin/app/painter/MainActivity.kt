@@ -81,9 +81,9 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (CanvasView.active?.onPenKey(event) == true) return true
-        return super.dispatchKeyEvent(event)
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onResume() {
@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
 
     /** Hardware-keyboard shortcuts of the studio (M3): undo/redo, brush modes, brush size and fit. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (CanvasView.active?.onPenKey(event) == true) return true
         if (event.isCtrlPressed) {
             when (keyCode) {
                 KeyEvent.KEYCODE_Z -> {

@@ -81,12 +81,12 @@ class StampPrototypeTest {
         val expected = Tile(precise = true)
         val actual = Tile(precise = true)
         var calls = 0
-        val backend = app.painter.core.stroke.RoundStamp { pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab ->
+        val backend = app.painter.core.stroke.MaskStamp { pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab, glaze, mask, w, h, cs, sn, depth ->
             calls++
-            NativeEngine.round.render(pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab)
+            NativeEngine.mask.render(pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab, glaze, mask, w, h, cs, sn, depth)
         }
         val fallback = MaskKernel(MaskOp.OVER)
-        val optimized = MaskKernel(MaskOp.OVER, roundStamp = backend)
+        val optimized = MaskKernel(MaskOp.OVER, maskStamp = backend)
         for (i in 0..15) {
             val dab = Dab().apply {
                 x = 278.5f + 6 * i; y = 110.25f; d = 182f; hardness = 0.5f

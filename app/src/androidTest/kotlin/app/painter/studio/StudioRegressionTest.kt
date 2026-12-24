@@ -727,7 +727,11 @@ class StudioRegressionTest {
             ?.let { requireNotNull(it.toIntOrNull()) { "soakBatches must be an integer" } }
             ?: 2
         require(batches in 1..100) { "soakBatches must be between 1 and 100" }
+        val minutes = InstrumentationRegistry.getArguments().getString("soakMinutes")
+            ?.let { requireNotNull(it.toIntOrNull()) { "soakMinutes must be an integer" } } ?: 0
+        require(minutes in 0..60)
         val started = SystemClock.elapsedRealtime()
+        val target = if (minutes > 0) "${minutes}min" else batches.toString()
         fun compare(expected: TileGrid, actual: TileGrid, label: String) {
             assertEquals("$label tile index", expected.keys(), actual.keys())
             for (key in expected.keys()) assertTrue("$label tile $key",
@@ -747,7 +751,9 @@ class StudioRegressionTest {
             instrumentation.waitForIdleSync()
             PaintMetrics.enabled = true
             PaintMetrics.reset()
-            repeat(batches) { batch ->
+            var batch = 0
+            val until = SystemClock.elapsedRealtime() + minutes * 60_000L
+            while (batch < batches || SystemClock.elapsedRealtime() < until) {
                 val batchStarted = SystemClock.elapsedRealtime()
                 val saved = withContext(Dispatchers.Main) {
                     withTimeout(60_000) { vm.awaitPendingPaint() }
@@ -807,11 +813,12 @@ class StudioRegressionTest {
                 compare(saved.second, loaded.activeRaster!!.pixels, "batch $batch persisted pixels")
                 val runtime = Runtime.getRuntime()
                 val latency = PaintMetrics.snapshot().substringAfter("GL latency ", "pending")
-                android.util.Log.i("PainterSoak", "batch=${batch + 1}/$batches strokes=${(batch + 1) * 8} " +
+                android.util.Log.i("PainterSoak", "batch=${batch + 1}/$target strokes=${(batch + 1) * 8} " +
                     "batchMs=${SystemClock.elapsedRealtime() - batchStarted} " +
                     "elapsedMs=${SystemClock.elapsedRealtime() - started} " +
                     "javaHeapBytes=${runtime.totalMemory() - runtime.freeMemory()} " +
                     "nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()} GL=$latency")
+                batch++
             }
             assertTrue("No preview reached the GL renderer", "GL latency" in PaintMetrics.snapshot())
         } finally {
