@@ -55,10 +55,8 @@ class BrushLibrary(
         )
     private val byId = HashMap<String, Brush>()
     private val favoriteIds = HashMap<String, List<String>>()
-    private val resourceLock = Any()
-    private val resourceCache = ResourceLru<Brush, BrushResources>(64L * 1024 * 1024, ::resourceBytes)
-    private val editedCache = ResourceLru<Brush, BrushResources>(32L * 1024 * 1024, ::resourceBytes)
-
+    private val resourceCache = DecodedBrushCache(64L * 1024 * 1024, ::decodeResources)
+    private val editedCache = DecodedBrushCache(32L * 1024 * 1024, ::decodeResources)
     private val resolver = ResourceResolver { ref -> image(ref) }
 
     /** True once [load] has read the whole catalog. */
@@ -74,34 +72,15 @@ class BrushLibrary(
     /** Preset [id] (`<category>.<name>`), null when the catalog has no such brush. */
     fun find(id: String): Brush? = byId[id]
 
-    /**
-     * Decoded [BrushResources] of the preset [brush]. The full immutable brush is the key so changed
-     * references or decoding parameters never reuse a same-id entry. A broken reference yields
-     * [BrushResources.EMPTY] instead of failing the stroke.
-     */
-    fun resources(brush: Brush): BrushResources = synchronized(resourceLock) {
-        resourceCache.getOrPut(brush) {
-            runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
-        }
-    }
+    private fun decodeResources(brush: Brush) =
+        runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
 
-    /**
-     * Decoded [BrushResources] of an *edited* brush, for the brush editor preview: the head curve/invert and the
-     * texture invert/softness are baked into the images when they are built (spec/tools/m2-brush.md §1.4), so the
-     * edited preview uses its own cache to keep slider changes from displacing stock presets.
-     */
-    fun editedResources(brush: Brush): BrushResources {
-        val refs = brush.resources
-        if (refs.head == null && refs.texture == null && refs.particle == null) return BrushResources.EMPTY
-        return synchronized(resourceLock) {
-            editedCache.getOrPut(brush) {
-                runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
-            }
-        }
-    }
+    fun resources(brush: Brush): BrushResources = resourceCache.get(brush)
 
-    /** Drops cached ownership only; resources already held by active strokes remain valid. */
-    fun trimResources() = synchronized(resourceLock) {
+    /** Preview slider changes must not displace stock presets. */
+    fun editedResources(brush: Brush): BrushResources = editedCache.get(brush)
+
+    fun trimResources() {
         resourceCache.clear()
         editedCache.clear()
     }

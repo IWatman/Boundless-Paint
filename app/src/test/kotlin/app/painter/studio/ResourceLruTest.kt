@@ -1,5 +1,7 @@
 package app.painter.studio
 
+import app.painter.core.stroke.Brush
+import app.painter.core.stroke.ResourceRefs
 import app.painter.core.stroke.BrushResources
 import app.painter.core.stroke.HeadImage
 import app.painter.core.stroke.ImageData
@@ -11,6 +13,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ResourceLruTest {
+    @Test fun changingQuickControlsReusesDecodeWhileHeadAndParticleChangesInvalidateIt() {
+        val cache = DecodedBrushCache(32768) { BrushResources() }
+        val brush = Brush(id = "test", resources = ResourceRefs(head = "h"))
+        val before = cache.get(brush)
+        assertSame(before, cache.get(brush.copy(params = brush.params.copy(size = 41f, opacity = 0.3f))))
+        assertTrue(before !== cache.get(brush.copy(params = brush.params.copy(
+            head = brush.params.head.copy(invert = true)))))
+        assertTrue(before !== cache.get(brush.copy(resources = brush.resources.copy(particle = "p"))))
+    }
+
+    @Test fun trimDuringDecodeCannotResurrectOldBytesOrBlockAnotherBrush() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val finish = java.util.concurrent.CountDownLatch(1)
+        val old = Brush(id = "old", resources = ResourceRefs(head = "old"))
+        val other = Brush(id = "new", resources = ResourceRefs(head = "new"))
+        val cache = DecodedBrushCache(32768) {
+            if (it == old) {
+                entered.countDown()
+                check(finish.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            BrushResources()
+        }
+        val worker = java.util.concurrent.FutureTask { cache.get(old) }
+        Thread(worker).start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertSame(cache.get(other), cache.get(other))
+            cache.clear()
+        } finally {
+            finish.countDown()
+        }
+        assertTrue(worker.get() !== cache.get(old))
+    }
+
     @Test
     fun evictsByWeightAndPromotesRecentlyUsedEntries() {
         val cache = ResourceLru<String, Long>(4096L) { it }
@@ -71,7 +107,7 @@ class ResourceLruTest {
         val head = HeadImage(image)
         val texture = TextureImage(image)
         val resources = BrushResources(head, texture, head)
-        assertEquals(2L * (16 * 8 * 352L + 4096L) + 16 * 8 * 12L + 4096L + 1024L,
+        assertEquals(2L * (16 * 8 * 4L + (128 + 32 + 8 + 2 + 1) * 160L + 16384L) + 16 * 8 * 12L + 4096L + 1024L,
             resourceBytes(resources))
         assertEquals(1024L, resourceBytes(BrushResources.EMPTY))
     }

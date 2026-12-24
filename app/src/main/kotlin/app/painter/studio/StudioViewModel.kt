@@ -219,6 +219,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -574,6 +576,7 @@ class StudioViewModel(
     private val _viewport = MutableStateFlow(CanvasTransformUi())
     val viewport: StateFlow<CanvasTransformUi> = _viewport
 
+    private val galleryThumbnails = GalleryThumbnails()
     private val _projects = MutableStateFlow<List<ProjectCardUi>>(emptyList())
     val projects: StateFlow<List<ProjectCardUi>> = _projects
 
@@ -628,6 +631,17 @@ class StudioViewModel(
         invalidate = { canvas?.invalidate(null, null) }, adjustTitle = { uiString(adjustTitleRes(it)) },
     )
 
+    private val gallery = GalleryRefresh<ProjectCardUi>(
+        scope = viewModelScope,
+        load = {
+            ioLock.withLock { store.list() }.map { info ->
+                currentCoroutineContext().ensureActive()
+                ProjectCardUi(info.id, info.name, info.modified, galleryThumbnails.get(info.thumbFile))
+            }
+        },
+        publish = { _projects.value = it },
+    )
+
     init {
         history.onChanged = { command ->
             lastFill = null
@@ -649,15 +663,7 @@ class StudioViewModel(
     // ---- projects ----
 
     fun refreshProjects() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = ioLock.withLock { store.list() }
-            _projects.value = list.map { info ->
-                val thumb = info.thumbFile?.takeIf { it.exists() }?.let {
-                    android.graphics.BitmapFactory.decodeFile(it.path)?.asImageBitmap()
-                }
-                ProjectCardUi(info.id, info.name, info.modified, thumb)
-            }
-        }
+        gallery.refresh()
     }
 
     fun newDocument(name: String, width: Int, height: Int) {
@@ -807,6 +813,8 @@ class StudioViewModel(
     }
 
     internal fun releaseFreeBuffers() {
+        warmJob?.cancel()
+        galleryThumbnails.clear()
         brushes.trimResources()
         canvas?.releaseFreeBuffers()
         TilePool.shared.clearFree()
@@ -1340,6 +1348,7 @@ class StudioViewModel(
         finishShape(commit = true)
         _state.update { it.copy(mode = mode, tool = ToolUi.BRUSH, selectionDraft = null, selectionDraftPath = null) }
         syncBrushState()
+        warmCurrentBrush()
     }
 
     override fun toggleBrushBrowser() = _state.update { it.copy(brushBrowserOpen = !it.brushBrowserOpen) }
@@ -1570,6 +1579,24 @@ class StudioViewModel(
         _state.update { it.copy(stylusPanelOpen = !it.stylusPanelOpen) }
     }
 
+    private val warmDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private var warmJob: Job? = null
+
+    private fun warmCurrentBrush() {
+        warmJob?.cancel()
+        val brush = currentBrush ?: return
+        val hardness = currentParams().hardness
+        warmJob = viewModelScope.launch(warmDispatcher) {
+            val resources = brushes.resources(brush)
+            ensureActive()
+            try {
+                resources.head?.pyramid(hardness)
+            } catch (_: OutOfMemoryError) {
+                brushes.trimResources()
+            }
+        }
+    }
+
     override fun selectBrush(id: String) {
         val brush = brushes.find(id) ?: return
         if (_state.value.mode == BrushModeUi.ERASE) {
@@ -1580,6 +1607,7 @@ class StudioViewModel(
             paintParams = brush.params
         }
         syncBrushState()
+        warmCurrentBrush()
         _state.update { it.copy(brushBrowserOpen = false) }
         saveBrushPrefs()
     }
