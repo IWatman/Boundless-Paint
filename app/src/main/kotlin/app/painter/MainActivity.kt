@@ -130,6 +130,11 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) vm.releaseFreeBuffers()
+    }
+
     override fun onStop() {
         super.onStop()
         vm.releaseFreeBuffers()

@@ -807,6 +807,7 @@ class StudioViewModel(
     }
 
     internal fun releaseFreeBuffers() {
+        brushes.trimResources()
         canvas?.releaseFreeBuffers()
         TilePool.shared.clearFree()
     }
@@ -5432,7 +5433,7 @@ class StudioViewModel(
             while (true) {
                 val task = history.nextPacking() ?: break
                 try {
-                    withContext(Dispatchers.Default) { task.run() }
+                    withContext(Dispatchers.IO) { task.run(getApplication<Application>().cacheDir) }
                 } catch (_: OutOfMemoryError) {
                     TilePool.shared.clearFree()
                     break // the original command remains in the history

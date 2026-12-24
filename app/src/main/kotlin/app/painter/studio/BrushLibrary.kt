@@ -22,7 +22,7 @@ import java.util.Locale
  *
  * [load] is blocking and must run off the main thread; afterwards the catalog is immutable and every
  * getter is safe to call from any thread. Head, texture and particle images are decoded on first use and
- * cached per brush id, so painting never touches the assets twice for the same preset.
+ * retained in bounded resource caches; recently used presets avoid decoding again.
  *
  * The user brushes of [userBrushes] are published as a first "Created" category (§4.2) once they exist and are
  * in the same [find] index; they keep `asset:` references, so [resources] decodes them like any preset.
@@ -55,8 +55,9 @@ class BrushLibrary(
         )
     private val byId = HashMap<String, Brush>()
     private val favoriteIds = HashMap<String, List<String>>()
-    private val resourceCache = HashMap<String, BrushResources>()
-    private val editedCache = HashMap<String, BrushResources>()
+    private val resourceLock = Any()
+    private val resourceCache = ResourceLru<Brush, BrushResources>(64L * 1024 * 1024, ::resourceBytes)
+    private val editedCache = ResourceLru<Brush, BrushResources>(32L * 1024 * 1024, ::resourceBytes)
 
     private val resolver = ResourceResolver { ref -> image(ref) }
 
@@ -74,12 +75,12 @@ class BrushLibrary(
     fun find(id: String): Brush? = byId[id]
 
     /**
-     * Decoded [BrushResources] of the preset [brush]. Cached by [Brush.id]: presets are immutable, so the
-     * image references (and their decoding) only depend on the id. A broken reference yields
+     * Decoded [BrushResources] of the preset [brush]. The full immutable brush is the key so changed
+     * references or decoding parameters never reuse a same-id entry. A broken reference yields
      * [BrushResources.EMPTY] instead of failing the stroke.
      */
-    fun resources(brush: Brush): BrushResources = synchronized(resourceCache) {
-        resourceCache.getOrPut(brush.id) {
+    fun resources(brush: Brush): BrushResources = synchronized(resourceLock) {
+        resourceCache.getOrPut(brush) {
             runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
         }
     }
@@ -87,25 +88,22 @@ class BrushLibrary(
     /**
      * Decoded [BrushResources] of an *edited* brush, for the brush editor preview: the head curve/invert and the
      * texture invert/softness are baked into the images when they are built (spec/tools/m2-brush.md §1.4), so the
-     * per-id cache of [resources] would show stale grain. Cached by the references plus those parameters, which are
-     * the only inputs of the build; a brush without references yields [BrushResources.EMPTY].
+     * edited preview uses its own cache to keep slider changes from displacing stock presets.
      */
     fun editedResources(brush: Brush): BrushResources {
         val refs = brush.resources
         if (refs.head == null && refs.texture == null && refs.particle == null) return BrushResources.EMPTY
-        val head = brush.params.head
-        val texture = brush.params.texture
-        val key = buildString {
-            append(brush.id).append('|').append(refs.head).append(head.invert).append(head.curve)
-            append('|').append(refs.texture).append(texture?.invert).append(texture?.softness)
+        return synchronized(resourceLock) {
+            editedCache.getOrPut(brush) {
+                runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
+            }
         }
-        return synchronized(resourceCache) {
-            editedCache[key] ?: runCatching { BrushResources.load(brush, resolver) }.getOrDefault(BrushResources.EMPTY)
-                .also {
-                    if (editedCache.size >= EDITED_CACHE_LIMIT) editedCache.clear()
-                    editedCache[key] = it
-                }
-        }
+    }
+
+    /** Drops cached ownership only; resources already held by active strokes remain valid. */
+    fun trimResources() = synchronized(resourceLock) {
+        resourceCache.clear()
+        editedCache.clear()
     }
 
     /** Reads the index, every preset it lists and the user brushes; the second call is a no-op. */
@@ -125,6 +123,8 @@ class BrushLibrary(
      */
     fun setCreated(brushes: List<Brush>) {
         synchronized(lock) {
+            // Reimports can replace the bytes behind identical user asset references.
+            trimResources()
             createdCategory.brushes.forEach { byId.remove(it.id) }
             importedCategory.brushes.forEach { byId.remove(it.id) }
             val created = brushes.filter { !UserBrushCodec.isImported(it.id) }
@@ -238,7 +238,5 @@ class BrushLibrary(
         const val PRESET_PATH = "brushes/presets/"
         const val ASSET_PATH = "brushes/"
 
-        /** How many edited builds [editedResources] keeps: a softness drag only needs the last few. */
-        const val EDITED_CACHE_LIMIT = 16
     }
 }
