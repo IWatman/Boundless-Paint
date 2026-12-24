@@ -317,7 +317,7 @@ class StrokeEngine(
     } else {
         MaskKernel(
             MaskOp.OVER, head, params.head.antialias, params.head.depth, 1f, ceiling = true,
-            glaze = params.effects.glaze.coerceIn(0f, 1f),
+            glaze = params.effects.glaze.coerceIn(0f, 1f), roundStamp = options.roundStamp,
             tex = params.texture, texImage = res.texture, brushSize = params.size, seed = ctx.seed, colorShift = colorShift,
         )
     }

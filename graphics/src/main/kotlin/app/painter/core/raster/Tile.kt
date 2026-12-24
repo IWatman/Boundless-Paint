@@ -23,6 +23,9 @@ class Tile private constructor(private val h: ShortArray?, private val f: FloatA
 
     fun markDirty() { version++ }
 
+    /** Temporary exclusive access for the tile worker. Never retain or publish this storage. */
+    fun borrowPreciseChannels(): FloatArray? = f
+
     operator fun get(i: Int): Float = f?.get(i) ?: Half.toFloat(h!![i])
 
     operator fun set(i: Int, v: Float) {

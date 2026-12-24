@@ -369,7 +369,10 @@ class CanvasView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
+    internal var beforePreviewRestore: (() -> Unit)? = null
+
     private fun resyncAll() {
+        beforePreviewRestore?.invoke()
         val d = sync.doc ?: return
         sync.forgetSent()
         renderer.post { it.resetDocument(d.width, d.height) }

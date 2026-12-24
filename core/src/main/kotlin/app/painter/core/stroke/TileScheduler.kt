@@ -26,24 +26,44 @@ class TileScheduler(val threads: Int) : AutoCloseable {
     }
 
     /** A barrier between the read-only source grid and the buffer swap of a simulation tick. */
-    internal fun <T> forTiles(tiles: List<T>, step: (T) -> Unit) {
+    internal fun <T : Any> forTiles(tiles: List<T>, step: (T) -> Unit) = forItems(tiles, step)
+
+    private fun <T : Any> forItems(items: Collection<T>, step: (T) -> Unit) {
         val workers = executor
-        if (workers == null || tiles.size < 3) {
-            tiles.forEach(step)
-        } else {
-            for (result in workers.invokeAll(tiles.map { tile -> Callable { step(tile) } })) {
-                try {
-                    result.get()
-                } catch (e: java.util.concurrent.ExecutionException) {
-                    throw e.cause ?: e
+        if (workers == null || items.size < 2) {
+            items.forEach(step)
+            return
+        }
+        // Each invocation owns its iterator: shared schedulers never share mutable stroke scratch.
+        val iterator = items.iterator()
+        val tasks = List(min(threads, items.size)) {
+            Callable {
+                while (true) {
+                    val item = synchronized(iterator) {
+                        if (iterator.hasNext()) iterator.next() else null
+                    } ?: break
+                    step(item)
                 }
+            }
+        }
+        // invokeAll is a barrier even when a worker fails; unwrap the original rendering error.
+        for (result in workers.invokeAll(tasks)) {
+            try {
+                result.get()
+            } catch (e: java.util.concurrent.ExecutionException) {
+                throw e.cause ?: e
             }
         }
     }
 
-    private class Job(val tile: Tile, val tx: Int, val ty: Int, val clip: MaskTile?, val clipValue: Float) {
+    private class Bin {
         var dabs = IntArray(8)
         var n = 0
+        lateinit var tile: Tile
+        var tx = 0
+        var ty = 0
+        var clip: MaskTile? = null
+        var clipValue = 1f
         fun add(i: Int) {
             if (n == dabs.size) dabs = dabs.copyOf(n * 2)
             dabs[n++] = i
@@ -71,8 +91,7 @@ class TileScheduler(val threads: Int) : AutoCloseable {
     private fun runRange(batch: DabBatch, from: Int, to: Int, target: TileAccess, kernel: DabKernel, clip: MaskGrid?) {
         val w = target.width
         val h = target.height
-        val bins = HashMap<Long, MutableList<Int>>()
-        val order = ArrayList<Long>()
+        val bins = LinkedHashMap<Long, Bin>()
         for (i in from until to) {
             val dab = batch[i]
             val e = kernel.extent(dab)
@@ -84,12 +103,13 @@ class TileScheduler(val threads: Int) : AutoCloseable {
             for (ty in (y0 shr Tile.SHIFT)..(y1 shr Tile.SHIFT)) {
                 for (tx in (x0 shr Tile.SHIFT)..(x1 shr Tile.SHIFT)) {
                     val k = TileKey(tx, ty).packed
-                    bins.getOrPut(k) { order.add(k); ArrayList() }.add(i)
+                    bins.getOrPut(k) { Bin() }.add(i)
                 }
             }
         }
-        val jobs = ArrayList<Job>(order.size)
-        for (k in order) {
+        val entries = bins.entries.iterator()
+        while (entries.hasNext()) {
+            val (k, bin) = entries.next()
             val key = TileKey(k)
             var ct: MaskTile? = null
             var cv = 1f
@@ -97,27 +117,25 @@ class TileScheduler(val threads: Int) : AutoCloseable {
                 ct = clip.get(key)
                 if (ct == null) {
                     cv = (clip.defaultValue.toInt() and 0xFF) / 255f
-                    if (cv <= 0f) continue
+                    if (cv <= 0f) { entries.remove(); continue }
                 } else if (ct.isEmpty()) {
+                    entries.remove()
                     continue
                 }
             }
-            val tile = target.prepare(key, kernel.createsTiles) ?: continue
-            val job = Job(tile, key.tx, key.ty, ct, cv)
-            for (i in bins.getValue(k)) job.add(i)
-            jobs.add(job)
+            val tile = target.prepare(key, kernel.createsTiles)
+            if (tile == null) { entries.remove(); continue }
+            bin.tile = tile
+            bin.tx = key.tx
+            bin.ty = key.ty
+            bin.clip = ct
+            bin.clipValue = cv
         }
-        val ex = executor
-        if (ex == null || jobs.size < 2) {
-            for (j in jobs) render(j, batch, kernel, w, h)
-        } else {
-            val futures = ex.invokeAll(jobs.map { j -> Callable { render(j, batch, kernel, w, h) } })
-            for (f in futures) f.get()
+        forItems(bins.values) { bin ->
+            for (n in 0 until bin.n) kernel.renderTile(
+                bin.tile, bin.tx, bin.ty, w, h, batch[bin.dabs[n]], bin.clip, bin.clipValue,
+            )
         }
-    }
-
-    private fun render(j: Job, batch: DabBatch, kernel: DabKernel, w: Int, h: Int) {
-        for (n in 0 until j.n) kernel.renderTile(j.tile, j.tx, j.ty, w, h, batch[j.dabs[n]], j.clip, j.clipValue)
     }
 
     override fun close() {

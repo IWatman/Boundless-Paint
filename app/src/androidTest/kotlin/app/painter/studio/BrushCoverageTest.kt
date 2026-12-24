@@ -94,6 +94,7 @@ class BrushCoverageTest {
         val engine = StrokeEngine(
             doc, StrokeTarget.Layer(layer.id), brush, resources, Rgba(0.85f, 0.12f, 0.45f), mode,
             StrokeContext(threads = 1, seed = 7L),
+            app.painter.core.stroke.StrokeOptions(roundStamp = app.painter.engine.NativeEngine.round),
         )
         val points = (0..50).map { i ->
             InputPoint(

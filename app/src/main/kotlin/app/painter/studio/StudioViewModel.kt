@@ -793,6 +793,7 @@ class StudioViewModel(
         canvas?.let(::detachCanvas)
         canvasRef = java.lang.ref.WeakReference(view)
         view.inputListener = this
+        view.beforePreviewRestore = { finishRasterBatch(preview = false) }
         view.stylusSettings = _stylusSettings.value
         view.doubleTapFits = _state.value.doubleTapFits
         view.setLightBackground(_state.value.lightBackground)
@@ -815,6 +816,7 @@ class StudioViewModel(
             startLiftedDrying()
             view.cancelInput()
             if (stroke != null) onStrokeCancel()
+            view.beforePreviewRestore = null
             view.inputListener = null
             canvasStateJob?.cancel()
             canvasStateJob = null
@@ -888,13 +890,16 @@ class StudioViewModel(
             StrokeOptions(
                 stages = stages, copies = copies, clip = doc.selection.coverageOrNull(), frameWatercolor = layer != null,
                 // Vector replay must continue to use its original, document-defined smoothing.
+                roundStamp = if (layer == null || layer is VectorLayer) null else app.painter.engine.NativeEngine.round,
                 adaptiveStabilization = layer != null && layer !is VectorLayer && s.stylusSettings.adaptiveStabilization,
             ),
         )
         stroke = engine
         strokeOnMask = layer == null
         val watercolor = brush.params.special is WatercolorParams
-        strokeBatchAtVsync = brush.params.size >= 200f && !watercolor
+        backgroundRaster = !watercolor && !engine.directToLayer && layer != null &&
+            layer !is VectorLayer && stages.isEmpty() && !guides.symmetry.on && !doc.selection.active
+        strokeBatchAtVsync = !watercolor && (backgroundRaster || brush.params.size >= 200f)
         previewQuality.reset()
         frameBudget = (1e9 / (canvas?.display?.refreshRate ?: 60f).coerceIn(30f, 240f)).toLong()
         strokeTiming = if (BuildConfig.DEBUG && (brush.params.size >= 200f || watercolor)) {
@@ -958,6 +963,41 @@ class StudioViewModel(
     private val previewQuality = PreviewQuality()
     private var frameBudget = 16_666_667L
     private var strokeBatchAtVsync = false
+    private var backgroundRaster = false
+    private var rasterBatch: RasterBatch? = null
+
+    private fun finishRasterBatch(preview: Boolean) {
+        val task = rasterBatch ?: return
+        rasterBatch = null
+        try {
+            val cost = task.join()
+            if (task.engine !== stroke || !preview) return
+            val start = System.nanoTime()
+            val real = task.samples.lastOrNull { !it.predicted }
+            val ahead = task.samples.lastOrNull()?.takeIf { it.predicted }
+            val tip = if (real != null && ahead != null) task.engine.predictedTip(real, ahead) else null
+            flushStroke(task.engine, real?.timeMs ?: -1L, tip)
+            val upload = System.nanoTime() - start
+            if (PaintMetrics.enabled) PaintMetrics.brush(cost)
+            previewQuality.observe(cost + upload, frameBudget)
+            strokeTiming?.let {
+                it.batches++
+                it.rasterTotalNs += cost
+                it.rasterPeakNs = maxOf(it.rasterPeakNs, cost)
+                it.previewPeakNs = maxOf(it.previewPeakNs, upload)
+            }
+        } catch (_: OutOfMemoryError) {
+            failStroke(task.engine)
+        }
+    }
+
+    private fun startRasterBatch(engine: StrokeEngine) {
+        if (rasterBatch != null || queuedStrokePoints.isEmpty()) return
+        val batch = RasterBatch(engine, queuedStrokePoints.toList())
+        queuedStrokePoints.clear()
+        batch.start()
+        rasterBatch = batch
+    }
     private class BrushTiming(val brushId: String, val size: Float) {
         var batches = 0
         var rasterPeakNs = 0L
@@ -977,6 +1017,12 @@ class StudioViewModel(
                 if (more) scheduleStrokeFrame()
             } catch (_: OutOfMemoryError) {
                 failStroke(engine)
+            }
+        } else if (backgroundRaster) {
+            if (rasterBatch?.ready == true) finishRasterBatch(preview = true)
+            if (stroke === engine) {
+                startRasterBatch(engine)
+                if (rasterBatch != null) scheduleStrokeFrame()
             }
         } else drainStrokePoints(engine)
     }
@@ -1005,7 +1051,8 @@ class StudioViewModel(
         } else if (view != null && strokeBatchAtVsync && !strokeOnMask) {
             if (queuedStrokePoints.lastOrNull()?.predicted == true) queuedStrokePoints.removeAt(queuedStrokePoints.lastIndex)
             queuedStrokePoints.addAll(points)
-            if (queuedStrokePoints.isNotEmpty()) scheduleStrokeFrame()
+            if (backgroundRaster) startRasterBatch(engine)
+            if (rasterBatch != null || queuedStrokePoints.isNotEmpty()) scheduleStrokeFrame()
         } else {
             drainStrokePoints(engine)
             if (stroke === engine) renderStrokePoints(engine, points)
@@ -1015,7 +1062,8 @@ class StudioViewModel(
     private fun drainStrokePoints(engine: StrokeEngine, preview: Boolean = true) {
         if (strokeFramePosted) canvas?.removeCallbacks(strokeFrame)
         strokeFramePosted = false
-        if (queuedStrokePoints.isEmpty()) return
+        finishRasterBatch(preview)
+        if (stroke !== engine || queuedStrokePoints.isEmpty()) return
         renderStrokePoints(engine, queuedStrokePoints, preview)
         queuedStrokePoints.clear()
     }
@@ -1198,6 +1246,8 @@ class StudioViewModel(
     }
 
     private fun discardStrokePoints() {
+        finishRasterBatch(preview = false)
+        backgroundRaster = false
         if (strokeFramePosted) canvas?.removeCallbacks(strokeFrame)
         strokeFramePosted = false
         queuedStrokePoints.clear()

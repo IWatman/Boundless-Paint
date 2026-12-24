@@ -77,6 +77,31 @@ class StampPrototypeTest {
         }
     }
 
+    @Test fun automaticDispatchPreservesExactOutputAndSkipsUnsupportedShapes() {
+        val expected = Tile(precise = true)
+        val actual = Tile(precise = true)
+        var calls = 0
+        val backend = app.painter.core.stroke.RoundStamp { pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab ->
+            calls++
+            NativeEngine.round.render(pixels, l, t, r, b, x, y, radius, inner, peak, opacity, dab)
+        }
+        val fallback = MaskKernel(MaskOp.OVER)
+        val optimized = MaskKernel(MaskOp.OVER, roundStamp = backend)
+        for (i in 0..15) {
+            val dab = Dab().apply {
+                x = 278.5f + 6 * i; y = 110.25f; d = 182f; hardness = 0.5f
+                flow = 0.71f; opacity = if (i % 2 == 0) 0.75f else 1f
+                r = 0.3f; g = 0.125f; b = 0.8f
+                if (i >= 12) sy = 0.5f
+            }
+            fallback.renderTile(expected, 1, 0, 512, 217, dab, null, 1f)
+            optimized.renderTile(actual, 1, 0, 512, 217, dab, null, 1f)
+            assertTrue(expected.contentEquals(actual))
+            assertEquals(expected.version, actual.version)
+        }
+        assertEquals(12, calls)
+    }
+
     @Test fun exactRoundMatchesProductionMaskAcrossSeamAndCeiling() {
         assertTrue(NativeEngine.available)
         val tile = Tile(precise = true)

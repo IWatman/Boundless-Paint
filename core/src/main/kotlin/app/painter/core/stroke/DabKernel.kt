@@ -52,6 +52,14 @@ interface DabKernel {
     fun renderTile(tile: Tile, tx: Int, ty: Int, canvasW: Int, canvasH: Int, dab: Dab, clip: MaskTile?, clipValue: Float)
 }
 
+/** Optional native backend. Return false without writing to ask for the reference implementation. */
+fun interface RoundStamp {
+    fun render(
+        pixels: FloatArray, left: Int, top: Int, right: Int, bottom: Int,
+        cx: Float, cy: Float, radius: Float, inner: Float, peak: Float, opacity: Float, dab: Dab,
+    ): Boolean
+}
+
 /** Pixel operator of [MaskKernel]. */
 enum class MaskOp {
     /** Source-over. */
@@ -109,6 +117,7 @@ class MaskKernel(
     private val ignoreOpacity: Boolean = false,
     private val colorShift: ColorShift? = null,
     private val seed: Long = 0L,
+    private val roundStamp: RoundStamp? = null,
 ) : DabKernel {
     override val createsTiles: Boolean get() = op == MaskOp.OVER
 
@@ -155,6 +164,19 @@ class MaskKernel(
         val rIn2 = rIn * rIn
         val rad2 = radius * radius
         val circle = head == null && dab.sx == 1f && dab.sy == 1f
+        if (roundStamp != null && circle && antialias && ceiling && op == MaskOp.OVER &&
+            glaze == 0f && clip == null && clipValue == 1f && colorShift == null && !ignoreOpacity &&
+            (tex == null || texImage == null || dab.texDepth <= 0f) &&
+            (px1 - px0 + 1) * (py1 - py0 + 1) >= 4096 &&
+            cx - baseX + baseX == cx && cy - baseY + baseY == cy
+        ) {
+            val storage = tile.borrowPreciseChannels()
+            if (storage != null && roundStamp.render(storage, px0, py0, px1, py1, cx - baseX,
+                    cy - baseY, radius, rIn, peak, dab.opacity, dab)) {
+                tile.markDirty()
+                return
+            }
+        }
         val cs = cos(dab.angle)
         val sn = sin(dab.angle)
         val isx = 1f / dab.sx

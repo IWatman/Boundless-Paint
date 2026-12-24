@@ -11,6 +11,11 @@ internal object NativeEngine {
         }
     }
 
+    val round = app.painter.core.stroke.RoundStamp { pixels, left, top, right, bottom, cx, cy, radius, inner, peak, opacity, dab ->
+        available && stamp(pixels, left, top, right, bottom, cx, cy, radius, inner, peak, opacity,
+            dab.r, dab.g, dab.b, null, 0)
+    }
+
     /** Bounds are inclusive and local to one precise tile. Returns false without writing on invalid input. */
     external fun stamp(
         pixels: FloatArray, x0: Int, y0: Int, x1: Int, y1: Int,
