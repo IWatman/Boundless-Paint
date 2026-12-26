@@ -23,7 +23,10 @@ source PythonEnv/bin/activate
 pip install -q python-gitlab==7.0.0 PyYAML==6.0.3 requests-toolbelt==1.0.0 packaging==25.0 \
     toml==0.10.2 tomli==2.3.0 lxml==6.0.2 meson==1.9.1 ply==3.11
 python3 krita-deps-management/tools/setup-env.py --android-abi "$abi" --full-krita-env -s _install -v PythonEnv
+# KDE records previous values, including variables absent in a clean container.
+set +u
 source /build/krita/env
+set -u
 export KDECI_WORKDIR_PATH=/build KDECI_SHARED_INSTALL_PATH=/build/_install
 export KDECI_ANDROID_ABI="$abi"
 if [[ ! -d "$ANDROID_HOME/platforms/android-34" ]]; then
