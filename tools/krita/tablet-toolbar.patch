@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..9a8d190 100644
+index 5ae512c..5be33c1 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -51,92 +51,19 @@ index 5ae512c..9a8d190 100644
  #endif
  
  #include <KisUsageLogger.h>
-@@ -154,6 +170,84 @@
+@@ -154,6 +170,11 @@
  #include <config-qmdiarea-always-show-subwindow-title.h>
  
  #include <mutex>
 +#include <memory>
 +
 +#ifdef Q_OS_ANDROID
-+// Render Krita's live node model as touch-sized layer thumbnails.
-+class BoundlessLayerDelegate : public QStyledItemDelegate
-+{
-+public:
-+    BoundlessLayerDelegate(QTreeView *source, QAction *visibility, QObject *parent)
-+        : QStyledItemDelegate(parent), m_source(source), m_visibility(visibility) {}
-+
-+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
-+    {
-+        return QSize(82, 82);
-+    }
-+
-+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-+               const QModelIndex &index) const override
-+    {
-+        painter->save();
-+        painter->setRenderHint(QPainter::Antialiasing);
-+        QRect tile = option.rect.adjusted(4, 4, -4, -4);
-+        const bool active = index.data(KisNodeModel::ActiveRole).toBool();
-+        const bool hidden = index.data(KisNodeModel::ShouldGrayOutRole).toBool();
-+        painter->fillRect(tile, QColor(225, 225, 225));
-+        const int checkSize = 9;
-+        painter->save();
-+        painter->setClipRect(tile);
-+        for (int y = tile.top(); y <= tile.bottom(); y += checkSize) {
-+            for (int x = tile.left(); x <= tile.right(); x += checkSize) {
-+                if (((x - tile.left()) / checkSize + (y - tile.top()) / checkSize) % 2) {
-+                    painter->fillRect(QRect(x, y, checkSize, checkSize), QColor(192, 192, 192));
-+                }
-+            }
-+        }
-+        const QImage thumbnail = index.data(int(KisNodeModel::BeginThumbnailRole) + 128).value<QImage>();
-+        if (!thumbnail.isNull()) {
-+            const QSize fitted = thumbnail.size().scaled(tile.size(), Qt::KeepAspectRatio);
-+            const QRect target(QPoint(tile.center().x() - fitted.width() / 2,
-+                                      tile.center().y() - fitted.height() / 2), fitted);
-+            painter->setOpacity(hidden ? 0.4 : 1.0);
-+            painter->drawImage(target, thumbnail);
-+            painter->setOpacity(1.0);
-+        }
-+        painter->restore();
-+        painter->setPen(QPen(active ? QColor(239, 64, 87) : QColor(115, 115, 115), active ? 3 : 1));
-+        painter->setBrush(Qt::NoBrush);
-+        painter->drawRoundedRect(tile.adjusted(1, 1, -1, -1), 2, 2);
-+        const QRect eye(tile.right() - 23, tile.top() + 3, 20, 15);
-+        painter->setPen(QPen(hidden ? QColor(150, 150, 150) : QColor(80, 80, 80), 2));
-+        painter->setBrush(QColor(245, 245, 245, 220));
-+        painter->drawEllipse(eye);
-+        painter->setBrush(hidden ? QColor(150, 150, 150) : QColor(80, 80, 80));
-+        painter->drawEllipse(eye.center(), 3, 3);
-+        if (hidden) painter->drawLine(eye.bottomLeft(), eye.topRight());
-+        painter->restore();
-+    }
-+
-+    bool editorEvent(QEvent *event, QAbstractItemModel *model,
-+                     const QStyleOptionViewItem &option, const QModelIndex &index) override
-+    {
-+        if (event->type() == QEvent::MouseButtonRelease && m_source && m_visibility) {
-+            const auto *mouse = static_cast<QMouseEvent *>(event);
-+            const QRect tile = option.rect.adjusted(4, 4, -4, -4);
-+            const QRect eye(tile.right() - 27, tile.top(), 27, 24);
-+            if (mouse->button() == Qt::LeftButton && eye.contains(mouse->pos())) {
-+                m_source->setCurrentIndex(index);
-+                if (m_visibility->isEnabled()) m_visibility->trigger();
-+                return true;
-+            }
-+        }
-+        return QStyledItemDelegate::editorEvent(event, model, option, index);
-+    }
-+
-+private:
-+    QPointer<QTreeView> m_source;
-+    QPointer<QAction> m_visibility;
-+};
++#include "BoundlessLayerPanel.h"
 +#endif
  
  class ToolDockerFactory : public KoDockFactoryBase
  {
-@@ -355,7 +449,13 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -355,7 +376,13 @@ KisMainWindow::KisMainWindow(QUuid uuid)
  #ifndef Q_OS_HAIKU
      d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", "Krita dark"), this);
  #endif
@@ -150,7 +77,7 @@ index 5ae512c..9a8d190 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +703,327 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +630,327 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -302,7 +229,6 @@ index 5ae512c..9a8d190 100644
 +
 +    if (QDockWidget *layers = findChild<QDockWidget *>(QStringLiteral("KisLayerBox"))) {
 +        QTreeView *source = layers->findChild<QTreeView *>(QStringLiteral("listLayers"));
-+        QAction *visibility = d->viewManager->actionManager()->actionByName("toggle_layer_visibility");
 +        QAction *addLayer = d->viewManager->actionManager()->actionByName("add_new_paint_layer");
 +        if (source && source->model() && source->selectionModel()) {
 +            auto *panel = new QFrame(this);
@@ -323,11 +249,6 @@ index 5ae512c..9a8d190 100644
 +            more->setText(QStringLiteral("…"));
 +            more->setToolTip(i18n("Layer options"));
 +            more->setMinimumSize(30, 36);
-+            connect(more, &QToolButton::clicked, layers, [layers, panel] {
-+                panel->hide();
-+                layers->show();
-+                layers->raise();
-+            });
 +            auto *close = new QToolButton(panel);
 +            close->setText(QStringLiteral("×"));
 +            close->setToolTip(i18n("Close"));
@@ -337,11 +258,11 @@ index 5ae512c..9a8d190 100644
 +            header->addWidget(more);
 +            header->addWidget(close);
 +            panelLayout->addLayout(header);
-+            auto *tree = new QTreeView(panel);
++            auto *tree = new BoundlessLayerTree(panel);
 +            tree->setObjectName(QStringLiteral("BoundlessLayerTree"));
 +            tree->setModel(source->model());
 +            tree->setSelectionModel(source->selectionModel());
-+            tree->setItemDelegate(new BoundlessLayerDelegate(source, visibility, tree));
++            tree->setItemDelegate(new BoundlessLayerDelegate(tree));
 +            tree->setHeaderHidden(true);
 +            tree->setColumnHidden(1, true);
 +            tree->setColumnHidden(2, true);
@@ -352,6 +273,12 @@ index 5ae512c..9a8d190 100644
 +            tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 +            tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 +            panelLayout->addWidget(tree, 1);
++            connect(more, &QToolButton::clicked, panel, [this, panel] {
++                showLayerOptions(panel, d->viewManager);
++            });
++            connect(tree, &QTreeView::doubleClicked, panel, [this, panel] {
++                showLayerOptions(panel, d->viewManager);
++            });
 +            connect(source->model(), &QAbstractItemModel::modelReset, tree, &QTreeView::expandAll);
 +            connect(source->model(), &QAbstractItemModel::rowsInserted, tree,
 +                    [tree] { QTimer::singleShot(0, tree, &QTreeView::expandAll); });
@@ -364,7 +291,7 @@ index 5ae512c..9a8d190 100644
 +                } else {
 +                    layers->hide();
 +                    panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
-+                                       qMax(100, qMin(260, height() - menuBar()->height() - 16)));
++                                       qMax(100, qMin(520, height() - menuBar()->height() - 16)));
 +                    panel->show();
 +                    panel->raise();
 +                }
@@ -478,14 +405,14 @@ index 5ae512c..9a8d190 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +1963,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +1890,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
 +#ifdef Q_OS_ANDROID
 +    if (QFrame *panel = findChild<QFrame *>(QStringLiteral("BoundlessLayerPanel"))) {
 +        panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
-+                           qMax(100, qMin(260, height() - menuBar()->height() - 16)));
++                           qMax(100, qMin(520, height() - menuBar()->height() - 16)));
 +    }
 +#endif
  }

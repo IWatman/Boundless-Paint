@@ -22,4 +22,5 @@ foreach ($name in $patches) {
     git -C $target apply $patch
     if ($LASTEXITCODE -ne 0) { throw "Applying the Krita patch failed: $name" }
 }
+Copy-Item (Join-Path $PSScriptRoot 'BoundlessLayerPanel.h') (Join-Path $target 'libs/ui')
 Write-Output "Prepared Krita $revision in $target"

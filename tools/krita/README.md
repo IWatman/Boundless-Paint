@@ -1,5 +1,9 @@
 # Krita Android build notes
 
+The Android layer panel now has its own properties dialog. Tap the ellipsis for layer commands. On the x86_64 emulator the eye toggled another layer without changing the active layer. Moving, duplicating, deleting and undoing deletion worked. A group with a transparency mask and two layers at 50% opacity survived a save and reopen with identical canvas pixels. A touch sequence with a short pause before moving placed a layer inside a group. A stationary long press still produced the Android selection handle on this emulator. Use the ellipsis for reliable access.
+
+For incremental UI builds with the existing Docker volumes, run `./tools/krita/build-local.ps1 -Abi x86_64` or `./tools/krita/build-local.ps1 -Abi arm64-v8a`. This script assumes the volumes were configured with the plugin patch already applied.
+
 Run `./tools/krita/check-source.ps1` from the project root to verify the local source against both patches. Run `python tools/krita/check-document.py saved.kra --reference before.kra` to check archive integrity, ordered layer properties and the exact merged PNG after a round trip. Omit the reference to inspect a single document.
 
 Baseline on Android 14 x86_64, 2560 × 1600, 26 December 2026. APK size 174,280,661 bytes, foreground process PSS 331,277 KiB with two documents open. The 12 frames reported by gfxinfo are insufficient for brush latency measurements. The three-layer fixture is stored locally in `.tools/qa/krita/codex-layers-20261226.kra`. Upstream group and vector fixtures include `GamutMaskTemplate.kra` and `web_design.kra`.
