@@ -1,0 +1,493 @@
+diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
+index 5ae512c..9a8d190 100644
+--- a/libs/ui/KisMainWindow.cpp
++++ b/libs/ui/KisMainWindow.cpp
+@@ -20,6 +20,9 @@
+ #include <QDesktopWidget>
+ #include <QDialog>
+ #include <QDockWidget>
++#include <QFrame>
++#include <QGridLayout>
++#include <QHBoxLayout>
+ #include <QIcon>
+ #include <QInputDialog>
+ #include <QLabel>
+@@ -29,11 +32,16 @@
+ #include <QMutex>
+ #include <QMutexLocker>
+ #include <QPointer>
++#include <QPainter>
++#include <QMouseEvent>
+ #include <QToolButton>
++#include <QToolBar>
+ #include <KisSignalMapper.h>
+ #include <QTabBar>
++#include <QTabWidget>
+ #include <QMoveEvent>
+ #include <QUrl>
++#include <QVBoxLayout>
+ #include <QMessageBox>
+ #include <QStatusBar>
+ #include <QStyleFactory>
+@@ -48,6 +56,10 @@
+ #include <QWindow>
+ #include <QTemporaryDir>
+ #include <QScrollArea>
++#include <QSlider>
++#include <QStyledItemDelegate>
++#include <QTreeView>
++#include <QWidgetAction>
+ #include <kactioncollection.h>
+ #include <kactionmenu.h>
+ #include <kis_debug.h>
+@@ -99,6 +111,10 @@
+ 
+ #ifdef Q_OS_ANDROID
+ #include <QtAndroid>
++#include <KisVisualColorSelector.h>
++#include <KisColorSelectorConfiguration.h>
++#include "canvas/kis_display_color_converter.h"
++#include "kis_node_model.h"
+ #endif
+ 
+ #include <KisUsageLogger.h>
+@@ -154,6 +170,84 @@
+ #include <config-qmdiarea-always-show-subwindow-title.h>
+ 
+ #include <mutex>
++#include <memory>
++
++#ifdef Q_OS_ANDROID
++// Render Krita's live node model as touch-sized layer thumbnails.
++class BoundlessLayerDelegate : public QStyledItemDelegate
++{
++public:
++    BoundlessLayerDelegate(QTreeView *source, QAction *visibility, QObject *parent)
++        : QStyledItemDelegate(parent), m_source(source), m_visibility(visibility) {}
++
++    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
++    {
++        return QSize(82, 82);
++    }
++
++    void paint(QPainter *painter, const QStyleOptionViewItem &option,
++               const QModelIndex &index) const override
++    {
++        painter->save();
++        painter->setRenderHint(QPainter::Antialiasing);
++        QRect tile = option.rect.adjusted(4, 4, -4, -4);
++        const bool active = index.data(KisNodeModel::ActiveRole).toBool();
++        const bool hidden = index.data(KisNodeModel::ShouldGrayOutRole).toBool();
++        painter->fillRect(tile, QColor(225, 225, 225));
++        const int checkSize = 9;
++        painter->save();
++        painter->setClipRect(tile);
++        for (int y = tile.top(); y <= tile.bottom(); y += checkSize) {
++            for (int x = tile.left(); x <= tile.right(); x += checkSize) {
++                if (((x - tile.left()) / checkSize + (y - tile.top()) / checkSize) % 2) {
++                    painter->fillRect(QRect(x, y, checkSize, checkSize), QColor(192, 192, 192));
++                }
++            }
++        }
++        const QImage thumbnail = index.data(int(KisNodeModel::BeginThumbnailRole) + 128).value<QImage>();
++        if (!thumbnail.isNull()) {
++            const QSize fitted = thumbnail.size().scaled(tile.size(), Qt::KeepAspectRatio);
++            const QRect target(QPoint(tile.center().x() - fitted.width() / 2,
++                                      tile.center().y() - fitted.height() / 2), fitted);
++            painter->setOpacity(hidden ? 0.4 : 1.0);
++            painter->drawImage(target, thumbnail);
++            painter->setOpacity(1.0);
++        }
++        painter->restore();
++        painter->setPen(QPen(active ? QColor(239, 64, 87) : QColor(115, 115, 115), active ? 3 : 1));
++        painter->setBrush(Qt::NoBrush);
++        painter->drawRoundedRect(tile.adjusted(1, 1, -1, -1), 2, 2);
++        const QRect eye(tile.right() - 23, tile.top() + 3, 20, 15);
++        painter->setPen(QPen(hidden ? QColor(150, 150, 150) : QColor(80, 80, 80), 2));
++        painter->setBrush(QColor(245, 245, 245, 220));
++        painter->drawEllipse(eye);
++        painter->setBrush(hidden ? QColor(150, 150, 150) : QColor(80, 80, 80));
++        painter->drawEllipse(eye.center(), 3, 3);
++        if (hidden) painter->drawLine(eye.bottomLeft(), eye.topRight());
++        painter->restore();
++    }
++
++    bool editorEvent(QEvent *event, QAbstractItemModel *model,
++                     const QStyleOptionViewItem &option, const QModelIndex &index) override
++    {
++        if (event->type() == QEvent::MouseButtonRelease && m_source && m_visibility) {
++            const auto *mouse = static_cast<QMouseEvent *>(event);
++            const QRect tile = option.rect.adjusted(4, 4, -4, -4);
++            const QRect eye(tile.right() - 27, tile.top(), 27, 24);
++            if (mouse->button() == Qt::LeftButton && eye.contains(mouse->pos())) {
++                m_source->setCurrentIndex(index);
++                if (m_visibility->isEnabled()) m_visibility->trigger();
++                return true;
++            }
++        }
++        return QStyledItemDelegate::editorEvent(event, model, option, index);
++    }
++
++private:
++    QPointer<QTreeView> m_source;
++    QPointer<QAction> m_visibility;
++};
++#endif
+ 
+ class ToolDockerFactory : public KoDockFactoryBase
+ {
+@@ -355,7 +449,13 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+ #ifndef Q_OS_HAIKU
+     d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", "Krita dark"), this);
+ #endif
++#ifdef Q_OS_ANDROID
++    // The tablet workspace has its own layout and never imports the desktop
++    // Krita window layout from a previous installation.
++    d->windowStateConfig = KSharedConfig::openConfig()->group("BoundlessTabletMainWindow");
++#else
+     d->windowStateConfig = KSharedConfig::openConfig()->group("MainWindow");
++#endif
+ 
+     setStandardToolBarMenuEnabled(true);
+     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
+@@ -603,6 +703,327 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+     d->viewManager->updateGUI();
+     d->viewManager->updateIcons();
+ 
++#ifdef Q_OS_ANDROID
++    // Keep Krita's actions and document model; expose frequently used controls
++    // in a touch-sized vertical strip while the tablet interface is developed.
++    auto *quickTools = new QToolBar(i18n("Quick tools"), this);
++    quickTools->setObjectName(QStringLiteral("BoundlessQuickTools"));
++    quickTools->setMovable(false);
++    quickTools->setFloatable(false);
++    quickTools->setIconSize(QSize(32, 32));
++    quickTools->setToolButtonStyle(Qt::ToolButtonIconOnly);
++    auto *brush = quickTools->addAction(KisIconUtils::loadIcon("draw-freehand"), i18n("Brush"));
++    connect(brush, &QAction::triggered, this, [this] {
++        if (QAction *eraser = d->viewManager->actionCollection()->action("eraser_preset_action")) {
++            if (eraser->isChecked()) eraser->trigger();
++        }
++        KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
++    });
++    auto addQuickAction = [&](const char *id, const char *icon) {
++        if (QAction *action = d->viewManager->actionCollection()->action(id)) {
++            if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon(icon));
++            quickTools->addAction(action);
++        }
++    };
++    addQuickAction("eraser_preset_action", "draw-eraser");
++    addQuickAction("show_brush_presets", "draw-freehand");
++    auto addResourceSlider = [this, quickTools](const QString &label, const char *icon, bool size) {
++        QAction *action = quickTools->addAction(KisIconUtils::loadIcon(icon), label);
++        connect(action, &QAction::triggered, this, [this, quickTools, action, size] {
++            KisCanvasResourceProvider *resources = d->viewManager->canvasResourceProvider();
++            QWidget *button = quickTools->widgetForAction(action);
++            if (!resources || !button) return;
++
++            QMenu menu(this);
++            QAction *valueLabel = menu.addAction(QString());
++            valueLabel->setEnabled(false);
++            auto *slider = new QSlider(Qt::Horizontal, &menu);
++            slider->setMinimumWidth(280);
++            slider->setMinimumHeight(64);
++            slider->setRange(size ? 1 : 0, size ? qMax(2000, qRound(resources->size())) : 100);
++            slider->setValue(size ? qRound(resources->size()) : qRound(resources->opacity() * 100.0));
++            auto updateLabel = [valueLabel, size](int value) {
++                valueLabel->setText(size ? i18n("Size: %1 px", value) : i18n("Opacity: %1%", value));
++            };
++            updateLabel(slider->value());
++            connect(slider, &QSlider::valueChanged, &menu, [resources, size, updateLabel](int value) {
++                if (size) resources->setSize(value);
++                else resources->setOpacity(value / 100.0);
++                updateLabel(value);
++            });
++            auto *sliderAction = new QWidgetAction(&menu);
++            sliderAction->setDefaultWidget(slider);
++            menu.addAction(sliderAction);
++            menu.exec(button->mapToGlobal(QPoint(button->width(), 0)));
++        });
++    };
++    addResourceSlider(i18n("Brush size"), "brushsize-increase", true);
++    addResourceSlider(i18n("Brush opacity"), "opacity-increase", false);
++    KisCanvasResourceProvider *resources = d->viewManager->canvasResourceProvider();
++    QAction *colorAction = quickTools->addAction(KisIconUtils::loadIcon("palette-library"), i18n("Color"));
++    auto updateColorIcon = [colorAction](const KoColor &color) {
++        QPixmap pixmap(48, 48);
++        pixmap.fill(Qt::transparent);
++        QPainter painter(&pixmap);
++        painter.setRenderHint(QPainter::Antialiasing);
++        painter.setPen(QPen(QColor(160, 160, 160), 2));
++        painter.setBrush(color.toQColor());
++        painter.drawEllipse(QRect(3, 3, 42, 42));
++        colorAction->setIcon(QIcon(pixmap));
++    };
++    connect(resources, &KisCanvasResourceProvider::sigFGColorChanged, colorAction, updateColorIcon);
++    connect(d->mdiArea, &QMdiArea::subWindowActivated, colorAction,
++            [resources, updateColorIcon](QMdiSubWindow *window) {
++        if (window) updateColorIcon(resources->fgColor());
++    });
++    connect(colorAction, &QAction::triggered, this, [this, resources] {
++        QDialog dialog(this);
++        dialog.setWindowTitle(i18n("Color"));
++        dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
++        dialog.resize(320, 400);
++        auto *layout = new QVBoxLayout(&dialog);
++        auto *header = new QHBoxLayout();
++        header->addWidget(new QLabel(i18n("Color"), &dialog));
++        header->addStretch();
++        auto *close = new QToolButton(&dialog);
++        close->setText(QStringLiteral("×"));
++        close->setToolTip(i18n("Close"));
++        close->setMinimumSize(40, 40);
++        connect(close, &QToolButton::clicked, &dialog, &QDialog::accept);
++        header->addWidget(close);
++        layout->addLayout(header);
++
++        auto *selector = new KisVisualColorSelector(&dialog);
++        selector->setAcceptTabletEvents(true);
++        selector->setRenderMode(KisVisualColorSelector::StaticBackground);
++        selector->setConfig(true, false);
++        const KisColorSelectorConfiguration configuration;
++        selector->setConfiguration(&configuration);
++        if (KisCanvas2 *canvas = d->viewManager->canvasBase()) {
++            selector->setDisplayRenderer(canvas->displayColorConverter()->displayRendererInterface());
++        }
++        selector->slotSetColorSpace(resources->fgColor().colorSpace());
++        selector->slotSetColor(resources->fgColor());
++        layout->addWidget(selector, 1);
++
++        auto *swatches = new QHBoxLayout();
++        auto *foreground = new QToolButton(&dialog);
++        auto *background = new QToolButton(&dialog);
++        foreground->setToolTip(i18n("Foreground color"));
++        background->setToolTip(i18n("Background color"));
++        foreground->setFixedSize(44, 44);
++        background->setFixedSize(44, 44);
++        swatches->addStretch();
++        swatches->addWidget(foreground);
++        swatches->addWidget(background);
++        swatches->addStretch();
++        layout->addLayout(swatches);
++
++        auto editForeground = std::make_shared<bool>(true);
++        auto refreshSwatches = [resources, foreground, background, editForeground] {
++            auto setSwatch = [](QToolButton *button, const QColor &color, bool selected) {
++                button->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 3px solid %2; border-radius: 22px; }")
++                                      .arg(color.name(), selected ? QStringLiteral("#ef4057") : QStringLiteral("#888888")));
++            };
++            setSwatch(foreground, resources->fgColor().toQColor(), *editForeground);
++            setSwatch(background, resources->bgColor().toQColor(), !*editForeground);
++        };
++        connect(foreground, &QToolButton::clicked, &dialog, [resources, selector, editForeground, refreshSwatches] {
++            *editForeground = true;
++            selector->slotSetColor(resources->fgColor());
++            refreshSwatches();
++        });
++        connect(background, &QToolButton::clicked, &dialog, [resources, selector, editForeground, refreshSwatches] {
++            *editForeground = false;
++            selector->slotSetColor(resources->bgColor());
++            refreshSwatches();
++        });
++        connect(selector, &KisColorSelectorInterface::sigNewColor, &dialog,
++                [resources, editForeground, refreshSwatches](const KoColor &color) {
++            if (*editForeground) resources->setFGColor(color);
++            else resources->setBGColor(color);
++            refreshSwatches();
++        });
++        refreshSwatches();
++        dialog.move(mapToGlobal(QPoint(50, qMax(menuBar()->height(), height() - dialog.height() - 12))));
++        dialog.exec();
++    });
++
++    if (QDockWidget *layers = findChild<QDockWidget *>(QStringLiteral("KisLayerBox"))) {
++        QTreeView *source = layers->findChild<QTreeView *>(QStringLiteral("listLayers"));
++        QAction *visibility = d->viewManager->actionManager()->actionByName("toggle_layer_visibility");
++        QAction *addLayer = d->viewManager->actionManager()->actionByName("add_new_paint_layer");
++        if (source && source->model() && source->selectionModel()) {
++            auto *panel = new QFrame(this);
++            panel->setObjectName(QStringLiteral("BoundlessLayerPanel"));
++            panel->setAttribute(Qt::WA_StyledBackground);
++            panel->setStyleSheet(QStringLiteral("QFrame#BoundlessLayerPanel { background: #242527; border-radius: 8px; } QTreeView#BoundlessLayerTree { background: transparent; border: none; }"));
++            auto *panelLayout = new QVBoxLayout(panel);
++            panelLayout->setContentsMargins(4, 4, 4, 4);
++            panelLayout->setSpacing(4);
++            auto *header = new QHBoxLayout();
++            auto *add = new QToolButton(panel);
++            add->setText(QStringLiteral("+"));
++            add->setToolTip(i18n("Add paint layer"));
++            add->setMinimumSize(30, 36);
++            if (addLayer) connect(add, &QToolButton::clicked, addLayer, &QAction::trigger);
++            else add->setEnabled(false);
++            auto *more = new QToolButton(panel);
++            more->setText(QStringLiteral("…"));
++            more->setToolTip(i18n("Layer options"));
++            more->setMinimumSize(30, 36);
++            connect(more, &QToolButton::clicked, layers, [layers, panel] {
++                panel->hide();
++                layers->show();
++                layers->raise();
++            });
++            auto *close = new QToolButton(panel);
++            close->setText(QStringLiteral("×"));
++            close->setToolTip(i18n("Close"));
++            close->setMinimumSize(30, 36);
++            connect(close, &QToolButton::clicked, panel, &QWidget::hide);
++            header->addWidget(add);
++            header->addWidget(more);
++            header->addWidget(close);
++            panelLayout->addLayout(header);
++            auto *tree = new QTreeView(panel);
++            tree->setObjectName(QStringLiteral("BoundlessLayerTree"));
++            tree->setModel(source->model());
++            tree->setSelectionModel(source->selectionModel());
++            tree->setItemDelegate(new BoundlessLayerDelegate(source, visibility, tree));
++            tree->setHeaderHidden(true);
++            tree->setColumnHidden(1, true);
++            tree->setColumnHidden(2, true);
++            tree->setIndentation(10);
++            tree->setUniformRowHeights(true);
++            tree->setSelectionBehavior(QAbstractItemView::SelectRows);
++            tree->setSelectionMode(QAbstractItemView::SingleSelection);
++            tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++            tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
++            panelLayout->addWidget(tree, 1);
++            connect(source->model(), &QAbstractItemModel::modelReset, tree, &QTreeView::expandAll);
++            connect(source->model(), &QAbstractItemModel::rowsInserted, tree,
++                    [tree] { QTimer::singleShot(0, tree, &QTreeView::expandAll); });
++            tree->expandAll();
++            panel->hide();
++            QAction *action = quickTools->addAction(KisIconUtils::loadIcon("all-layers"), i18n("Layers"));
++            connect(action, &QAction::triggered, panel, [this, panel, layers] {
++                if (panel->isVisible()) {
++                    panel->hide();
++                } else {
++                    layers->hide();
++                    panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
++                                       qMax(100, qMin(260, height() - menuBar()->height() - 16)));
++                    panel->show();
++                    panel->raise();
++                }
++            });
++            connect(d->mdiArea, &QMdiArea::subWindowActivated, panel,
++                    [panel](QMdiSubWindow *window) { if (!window) panel->hide(); });
++        } else {
++            QAction *action = layers->toggleViewAction();
++            if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon("paintLayer"));
++            quickTools->addAction(action);
++        }
++    }
++    auto *toolsPanel = quickTools->addAction(KisIconUtils::loadIcon("transform_icons_main"), i18n("Tools"));
++    connect(toolsPanel, &QAction::triggered, this, [this] {
++        QDialog dialog(this);
++        dialog.setWindowTitle(i18n("Tools"));
++        dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
++        dialog.resize(qMin(520, width() - 32), qMax(300, height() - menuBar()->height() - 24));
++        auto *layout = new QVBoxLayout(&dialog);
++        auto *header = new QHBoxLayout();
++        header->addWidget(new QLabel(i18n("Tools"), &dialog));
++        header->addStretch();
++        auto *closeButton = new QToolButton(&dialog);
++        closeButton->setText(QStringLiteral("×"));
++        closeButton->setToolTip(i18n("Close"));
++        closeButton->setMinimumSize(48, 48);
++        connect(closeButton, &QToolButton::clicked, &dialog, &QDialog::reject);
++        header->addWidget(closeButton);
++        layout->addLayout(header);
++        auto *tabs = new QTabWidget(&dialog);
++        layout->addWidget(tabs);
++
++        using ToolEntry = QPair<QString, QString>;
++        auto addToolsTab = [&dialog, tabs](const QString &title, const QList<ToolEntry> &tools) {
++            auto *page = new QWidget(tabs);
++            auto *grid = new QGridLayout(page);
++            int position = 0;
++            for (const ToolEntry &entry : tools) {
++                const QString &id = entry.first;
++                KoToolFactoryBase *factory = KoToolRegistry::instance()->value(id);
++                if (!factory) continue;
++                auto *button = new QToolButton(page);
++                button->setText(entry.second);
++                button->setToolTip(factory->toolTip());
++                button->setIcon(KisIconUtils::loadIcon(factory->iconName()));
++                button->setIconSize(QSize(32, 32));
++                button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
++                button->setAutoRaise(true);
++                button->setMinimumSize(100, 80);
++                KAcceleratorManager::setNoAccel(button);
++                connect(button, &QToolButton::clicked, &dialog, [&dialog, id] {
++                    dialog.accept();
++                    KoToolManager::instance()->switchToolRequested(id);
++                });
++                grid->addWidget(button, position / 4, position % 4);
++                ++position;
++            }
++            grid->setRowStretch((position + 3) / 4, 1);
++            tabs->addTab(page, title);
++        };
++        addToolsTab(i18n("Create"), {{QStringLiteral("KritaFill/KisToolFill"), i18n("Fill")},
++                                     {QStringLiteral("KritaFill/KisToolGradient"), i18n("Gradient")},
++                                     {QStringLiteral("KritaShape/KisToolLine"), i18n("Line")},
++                                     {QStringLiteral("KritaShape/KisToolRectangle"), i18n("Rectangle")},
++                                     {QStringLiteral("KritaShape/KisToolEllipse"), i18n("Ellipse")}});
++        addToolsTab(i18n("Edit"), {{QStringLiteral("KisToolSelectOutline"), i18n("Lasso")},
++                                   {QStringLiteral("KisToolSelectRectangular"), i18n("Rectangle")},
++                                   {QStringLiteral("KisToolSelectContiguous"), i18n("Wand")},
++                                   {QStringLiteral("KisToolSelectPolygonal"), i18n("Polygon")},
++                                   {QStringLiteral("KisToolSelectElliptical"), i18n("Ellipse")},
++                                   {QStringLiteral("KisToolSelectSimilar"), i18n("Color")},
++                                   {QStringLiteral("KritaTransform/KisToolMove"), i18n("Move")},
++                                   {QStringLiteral("KisToolTransform"), i18n("Transform")},
++                                   {QStringLiteral("KisToolCrop"), i18n("Crop")},
++                                   {QStringLiteral("KritaSelected/KisToolColorSampler"), i18n("Sample")}});
++        dialog.move(mapToGlobal(QPoint(qMax(0, width() - dialog.width() - 8), menuBar()->height() + 8)));
++        dialog.exec();
++    });
++    if (d->toolOptionsDocker) {
++        QAction *action = d->toolOptionsDocker->toggleViewAction();
++        if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon("configure"));
++        quickTools->addAction(action);
++    }
++    addQuickAction("edit_undo", "edit-undo");
++    addQuickAction("edit_redo", "edit-redo");
++    addToolBar(Qt::LeftToolBarArea, quickTools);
++    quickTools->setVisible(d->mdiArea->activeSubWindow() != nullptr);
++    connect(d->mdiArea, &QMdiArea::subWindowActivated, quickTools,
++            [this, quickTools](QMdiSubWindow *window) {
++        quickTools->setVisible(window != nullptr);
++        if (!window || KisConfig(true).readEntry("BoundlessTabletLayoutInitializedV4", false)) return;
++
++        // Krita restores the document layout while opening a view. Apply the
++        // first-run layout after that restoration, then honor later changes.
++        QTimer::singleShot(0, this, [this, quickTools] {
++            KisConfig tabletConfig(false);
++            if (tabletConfig.readEntry("BoundlessTabletLayoutInitializedV4", false)) return;
++            for (QDockWidget *dock : dockWidgets()) {
++                if (dock) dock->hide();
++            }
++            for (QToolBar *toolbar : findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly)) {
++                if (toolbar != quickTools) toolbar->hide();
++            }
++            saveMainWindowSettings(d->windowStateConfig);
++            d->windowStateConfig.sync();
++            tabletConfig.writeEntry("BoundlessTabletLayoutInitializedV4", true);
++        });
++    });
++#endif
++
+     QTimer::singleShot(1000, this, SLOT(checkSanity()));
+ 
+     {
+@@ -1542,6 +1963,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+ {
+     d->windowSizeDirty = true;
+     KXmlGuiWindow::resizeEvent(e);
++#ifdef Q_OS_ANDROID
++    if (QFrame *panel = findChild<QFrame *>(QStringLiteral("BoundlessLayerPanel"))) {
++        panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
++                           qMax(100, qMin(260, height() - menuBar()->height() - 16)));
++    }
++#endif
+ }
+ 
+ 

@@ -1,0 +1,25 @@
+# Krita Android build notes
+
+Run `./tools/krita/check-source.ps1` from the project root to verify the local source against both patches. Run `python tools/krita/check-document.py saved.kra --reference before.kra` to check archive integrity, ordered layer properties and the exact merged PNG after a round trip. Omit the reference to inspect a single document.
+
+Baseline on Android 14 x86_64, 2560 × 1600, 26 December 2026. APK size 174,280,661 bytes, foreground process PSS 331,277 KiB with two documents open. The 12 frames reported by gfxinfo are insufficient for brush latency measurements. The three-layer fixture is stored locally in `.tools/qa/krita/codex-layers-20261226.kra`. Upstream group and vector fixtures include `GamutMaskTemplate.kra` and `web_design.kra`.
+
+The reference source is Krita v5.2.9, commit `ac6cae86d02ce033e81f20f70fdda10aa4fd8dfb`. The complete checkout is currently in `.tools/krita-full`, outside the tracked project tree. `prepare-source.ps1` clones this version and applies `disable-plugins.patch` and `tablet-toolbar.patch` to a new directory. The first patch also changes the Boost component lookup for the newer header-only Boost package used in this build. The patches have not yet been validated against all document types.
+
+The ARM64 build was configured and compiled in Docker volume `painter-krita-build` using the KDE image `invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204`, digest `sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2`. It uses Qt 5, Android NDK r27d and Eigen 3.4.0 installed separately under `/build/eigen-3.4-install`. Android platform 34 is required by this Krita version.
+
+The source checkout was copied into `/build/krita` in the Docker volume. The install prefix is `/build/_install`, and CMake uses `/build/krita-deps-management/tools/android-toolchain-krita.cmake` with `KDECI_ANDROID_ABI=arm64-v8a`. The local image `painter-krita-packager:local` contains the platform 34 SDK and Gradle cache. APK packaging needed LF line endings for `packaging/android/apk/gradlew` and `-Dorg.gradle.jvmargs=-Xmx6g --max-workers=1`.
+
+An initial debug APK was produced with package ID `org.krita.debug`. Correcting the Gradle NDK version to `27.3.13750724` let Android's packaging tools strip most debug symbols and reduced this APK from 522,298,569 to 167,864,941 bytes. The packaging tools reported that some libraries could not be stripped. Signature verification passed.
+
+On Android 14 x86_64 the current debug build launched and opened a canvas. Animation and comics templates and the alpha-inheritance control were hidden. A test stroke was saved to a valid `.kra` archive and remained visible when the file was reopened. The layer model still retains the alpha-inheritance property when reading existing documents. Preservation of that property on an open-and-save round trip has not yet been verified.
+
+The Android-only workspace is an early interface prototype with its own window-layout settings. It keeps Krita's menu and exposes a compact toolbar, brush size and opacity controls, a right-side Create/Edit tool panel, a color-managed Krita color selector, and an overlaid thumbnail layer panel. On Android 14 x86_64, tests covered drawing, the line tool, brush size and opacity changes, foreground and background colors, creating/selecting layers, hiding and restoring layers, rectangular selection, switching between documents, panel closure, and restoration of the compact layout after restart. A three-layer `.kra` with a hidden layer was saved and reopened with its visible colored stroke and visibility states intact. These controls use Krita's actual tools and resources. Advanced layer operations still open Krita's full layer docker, the Create/Edit panel contains only an initial subset of tools, and the requested tablet interface is not complete.
+
+Neither debug package is the final product. They use `org.krita.debug` and are not compatible with the Boundless Paint update channel. The requested UI redesign, Drive integration, real stylus behavior and tablet launch remain unverified. The other requested exclusions still need implementation or verification.
+
+The existing GitHub Actions workflows still build the previous experimental Boundless Paint Android app, not this Krita checkout. They must be replaced or extended, and signing and update compatibility addressed, before publishing a Krita-based release.
+
+Debug APKs and test captures are stored under `.tools/qa/krita/`; the Docker build volumes can be reused. No commits or releases have been created for this work.
+
+The current ARM64 debug APK was rebuilt and its signature verified; it has not been run on a physical tablet. The source patches were applied in sequence to a temporary index based on the pinned upstream commit, and the resulting tracked files were checked against the working source. Patch files use LF line endings, and source preparation disables automatic CRLF conversion so they also apply on Windows.

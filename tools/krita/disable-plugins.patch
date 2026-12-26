@@ -1,0 +1,301 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 18fb3c1..39f8cee 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -813,7 +813,7 @@ if (MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+     set(Boost_COMPILER "mgw${KRITA_boost_COMPILER_VERSION}")
+ endif()
+ 
+-find_package(Boost 1.65 REQUIRED COMPONENTS system)
++find_package(Boost 1.65 REQUIRED)
+ set_package_properties(Boost PROPERTIES
+     DESCRIPTION "Boost provides free peer-reviewed portable C++ source libraries."
+     URL "https://www.boost.org"
+diff --git a/krita/data/CMakeLists.txt b/krita/data/CMakeLists.txt
+index d7c7aa0..e5d2de5 100644
+--- a/krita/data/CMakeLists.txt
++++ b/krita/data/CMakeLists.txt
+@@ -5,7 +5,6 @@ add_subdirectory( patterns )
+ add_subdirectory( gradients )
+ add_subdirectory( profiles )
+ add_subdirectory( templates )
+-add_subdirectory( storyboard_templates )
+ add_subdirectory( workspaces )
+ add_subdirectory( themes )
+ add_subdirectory( predefined_image_sizes )
+@@ -17,9 +16,6 @@ add_subdirectory( symbols )
+ add_subdirectory( preset_icons )
+ add_subdirectory( metadata/schemas )
+ add_subdirectory( gamutmasks )
+-if(HAVE_SEEXPR)
+-add_subdirectory( seexpr_scripts )
+-endif()
+ 
+ if (NOT ANDROID)
+     # Both layouts are unsupported since they detach/create a new window
+diff --git a/krita/data/bundles/CMakeLists.txt b/krita/data/bundles/CMakeLists.txt
+index 29c0bbd..5101595 100644
+--- a/krita/data/bundles/CMakeLists.txt
++++ b/krita/data/bundles/CMakeLists.txt
+@@ -1,7 +1,6 @@
+ set (krita_BUNDLE_FILES
+      README
+      Krita_4_Default_Resources.bundle
+-     Krita_Artists_SeExpr_examples.bundle
+      RGBA_brushes.bundle
+ )
+ 
+diff --git a/krita/data/palettes/CMakeLists.txt b/krita/data/palettes/CMakeLists.txt
+index 856277d..d1becf1 100644
+--- a/krita/data/palettes/CMakeLists.txt
++++ b/krita/data/palettes/CMakeLists.txt
+@@ -14,5 +14,4 @@ install( FILES
+     swatche.gpl
+     swatch-rgb.gpl
+     web.gpl
+-    animation-color-set.gpl
+ DESTINATION ${DATA_INSTALL_DIR}/krita/palettes)
+diff --git a/krita/data/templates/CMakeLists.txt b/krita/data/templates/CMakeLists.txt
+index 26ed3a8..9578c87 100644
+--- a/krita/data/templates/CMakeLists.txt
++++ b/krita/data/templates/CMakeLists.txt
+@@ -1,5 +1,3 @@
+-add_subdirectory( animation )
+-add_subdirectory( comics )
+ add_subdirectory( design )
+ add_subdirectory( dslr )
+ add_subdirectory( texture )
+diff --git a/krita/data/workspaces/CMakeLists.txt b/krita/data/workspaces/CMakeLists.txt
+index 97d3b70..4581e45 100644
+--- a/krita/data/workspaces/CMakeLists.txt
++++ b/krita/data/workspaces/CMakeLists.txt
+@@ -1,12 +1,8 @@
+ 
+ install( FILES  
+-    Animation.kws
+     Big_Paint.kws
+     Big_Paint_2.kws
+-    Big_Vector.kws
+     Default.kws
+-    Small_Vector.kws
+-    Storyboarding.kws
+     VFX_Paint.kws
+     Minimal.kws
+     DESTINATION ${DATA_INSTALL_DIR}/krita/workspaces)
+diff --git a/libs/ui/kis_node_manager.cpp b/libs/ui/kis_node_manager.cpp
+index 3c89b4e..f7ad144 100644
+--- a/libs/ui/kis_node_manager.cpp
++++ b/libs/ui/kis_node_manager.cpp
+@@ -324,7 +324,7 @@ void KisNodeManager::setup(KisKActionCollection * actionCollection, KisActionMan
+     connect(action, SIGNAL(triggered()), this, SLOT(createQuickGroup()));
+ 
+     action = actionManager->createAction("create_quick_clipping_group");
+-    connect(action, SIGNAL(triggered()), this, SLOT(createQuickClippingGroup()));
++    action->setVisible(false);
+ 
+     action = actionManager->createAction("quick_ungroup");
+     connect(action, SIGNAL(triggered()), this, SLOT(quickUngroup()));
+@@ -409,7 +409,7 @@ void KisNodeManager::setup(KisKActionCollection * actionCollection, KisActionMan
+     connect(action, SIGNAL(triggered()), this, SLOT(toggleLock()));
+ 
+     action = actionManager->createAction("toggle_layer_inherit_alpha");
+-    connect(action, SIGNAL(triggered()), this, SLOT(toggleInheritAlpha()));
++    action->setVisible(false);
+ 
+     action = actionManager->createAction("toggle_layer_alpha_lock");
+     connect(action, SIGNAL(triggered()), this, SLOT(toggleAlphaLock()));
+diff --git a/packaging/android/apk/build.gradle b/packaging/android/apk/build.gradle
+index 42571f8..b6aa63e 100644
+--- a/packaging/android/apk/build.gradle
++++ b/packaging/android/apk/build.gradle
+@@ -199,7 +199,7 @@ android {
+ 
+     defaultConfig {
+         compileSdk androidCompileSdkVersion.toInteger()
+-        ndkVersion "27.2.12479018"
++        ndkVersion "27.3.13750724"
+ 
+         targetSdkVersion 34
+         minSdkVersion 24
+diff --git a/plugins/dockers/CMakeLists.txt b/plugins/dockers/CMakeLists.txt
+index 450998b..067b934 100644
+--- a/plugins/dockers/CMakeLists.txt
++++ b/plugins/dockers/CMakeLists.txt
+@@ -3,14 +3,11 @@ if(HAVE_OPENEXR AND NOT ANDROID)
+     add_subdirectory(smallcolorselector)
+ endif()
+ add_subdirectory(specificcolorselector)
+-add_subdirectory(digitalmixer)
+ add_subdirectory(advancedcolorselector)
+ add_subdirectory(presetdocker)
+ add_subdirectory(historydocker)
+ add_subdirectory(channeldocker)
+ add_subdirectory(artisticcolorselector)
+-add_subdirectory(tasksetdocker)
+-add_subdirectory(compositiondocker)
+ add_subdirectory(patterndocker)
+ add_subdirectory(griddocker)
+ add_subdirectory(arrangedocker)
+@@ -19,14 +16,10 @@ if(HAVE_OCIO AND NOT ANDROID AND NOT HAIKU)
+ endif()
+ add_subdirectory(overview)
+ add_subdirectory(palettedocker)
+-add_subdirectory(animation)
+ add_subdirectory(presethistory)
+ add_subdirectory(svgcollectiondocker)
+-add_subdirectory(histogram)
+ add_subdirectory(gamutmask)
+ add_subdirectory(recorder)
+ add_subdirectory(touchdocker)
+ add_subdirectory(logdocker)
+-add_subdirectory(snapshotdocker)
+-add_subdirectory(storyboarddocker)
+ add_subdirectory(widegamutcolorselector)
+diff --git a/plugins/dockers/layerdocker/LayerBox.cpp b/plugins/dockers/layerdocker/LayerBox.cpp
+index 0bb9102..3d552cd 100644
+--- a/plugins/dockers/layerdocker/LayerBox.cpp
++++ b/plugins/dockers/layerdocker/LayerBox.cpp
+@@ -1233,12 +1233,10 @@ void LayerBox::updateLayerOpMenu(const QModelIndex &index, QMenu &menu) {
+         addActionToMenu(selectMenu, "select_unlocked_layers");
+         QMenu *groupMenu = menu.addMenu(i18nc("A group of layers", "&Group"));
+         addActionToMenu(groupMenu, "create_quick_group");
+-        addActionToMenu(groupMenu, "create_quick_clipping_group");
+         addActionToMenu(groupMenu, "quick_ungroup");
+         QMenu *locksMenu = menu.addMenu(i18n("&Toggle Locks && Visibility"));
+         addActionToMenu(locksMenu, "toggle_layer_visibility");
+         addActionToMenu(locksMenu, "toggle_layer_lock");
+-        addActionToMenu(locksMenu, "toggle_layer_inherit_alpha");
+         addActionToMenu(locksMenu, "toggle_layer_alpha_lock");
+ 
+         if (singleNode) {
+diff --git a/plugins/dockers/layerdocker/NodeDelegate.cpp b/plugins/dockers/layerdocker/NodeDelegate.cpp
+index 8516435..79064a9 100644
+--- a/plugins/dockers/layerdocker/NodeDelegate.cpp
++++ b/plugins/dockers/layerdocker/NodeDelegate.cpp
+@@ -445,7 +445,7 @@ QList<OptionalProperty> NodeDelegate::Private::rightmostProperties(const KisBase
+         } else if (it->id == KisLayerPropertiesIcons::locked.id()) {
+             list[0] = OptionalProperty(&(*it));
+         } else if (it->id == KisLayerPropertiesIcons::inheritAlpha.id()) {
+-            list[1] = OptionalProperty(&(*it));
++            // Existing documents keep their property; the editor does not expose a toggle.
+         } else if (it->id == KisLayerPropertiesIcons::alphaLocked.id()) {
+             list[2] = OptionalProperty(&(*it));
+         } else {
+diff --git a/plugins/filters/CMakeLists.txt b/plugins/filters/CMakeLists.txt
+index 6801b7a..e298468 100644
+--- a/plugins/filters/CMakeLists.txt
++++ b/plugins/filters/CMakeLists.txt
+@@ -4,7 +4,6 @@ add_subdirectory( colors )
+ add_subdirectory( colorsfilters )
+ add_subdirectory( convolutionfilters )
+ add_subdirectory( gaussianhighpass)
+-add_subdirectory( embossfilter )
+ add_subdirectory( example )
+ add_subdirectory( fastcolortransfer )
+ add_subdirectory( imageenhancement )
+diff --git a/plugins/generators/CMakeLists.txt b/plugins/generators/CMakeLists.txt
+index 1093dfd..935e203 100644
+--- a/plugins/generators/CMakeLists.txt
++++ b/plugins/generators/CMakeLists.txt
+@@ -4,6 +4,3 @@ add_subdirectory(pattern)
+ add_subdirectory(simplexnoise)
+ add_subdirectory(screentone)
+ add_subdirectory(multigridpattern)
+-if(KSeExpr_FOUND)
+-  add_subdirectory(seexpr)
+-endif()
+diff --git a/plugins/tools/CMakeLists.txt b/plugins/tools/CMakeLists.txt
+index d8039d9..74e6996 100644
+--- a/plugins/tools/CMakeLists.txt
++++ b/plugins/tools/CMakeLists.txt
+@@ -5,11 +5,8 @@ add_subdirectory( tool_crop )
+ add_subdirectory( tool_polygon )
+ add_subdirectory( tool_polyline )
+ add_subdirectory( tool_transform2 )
+-add_subdirectory( tool_dyna )
+-add_subdirectory( karbonplugins )
+ add_subdirectory( tool_lazybrush )
+ add_subdirectory( tool_smart_patch )
+-add_subdirectory( svgtexttool )
+ add_subdirectory( tool_enclose_and_fill )
+ 
+ install( FILES
+diff --git a/plugins/tools/basictools/CMakeLists.txt b/plugins/tools/basictools/CMakeLists.txt
+index 7ce9684..fe366a7 100644
+--- a/plugins/tools/basictools/CMakeLists.txt
++++ b/plugins/tools/basictools/CMakeLists.txt
+@@ -15,13 +15,11 @@ set(kritadefaulttools_static_SRCS
+     kis_tool_movetooloptionswidget.cpp
+     strokes/move_selection_stroke_strategy.cpp
+     KisMoveBoundsCalculationJob.cpp
+-    kis_tool_multihand.cpp
+-    kis_tool_multihand_config.cpp
+     kis_tool_pencil.cc
+     kis_tool_pan.cpp
+ )
+ 
+-ki18n_wrap_ui(kritadefaulttools_static_SRCS wdgcolorsampler.ui wdgmovetool.ui wdgmultihandtool.ui)
++ki18n_wrap_ui(kritadefaulttools_static_SRCS wdgcolorsampler.ui wdgmovetool.ui)
+ 
+ kis_add_library(kritadefaulttools_static STATIC ${kritadefaulttools_static_SRCS})
+ 
+diff --git a/plugins/tools/basictools/default_tools.cc b/plugins/tools/basictools/default_tools.cc
+index ac374df..7558518 100644
+--- a/plugins/tools/basictools/default_tools.cc
++++ b/plugins/tools/basictools/default_tools.cc
+@@ -18,7 +18,6 @@
+ #include "kis_paint_device.h"
+ #include "kis_tool_fill.h"
+ #include "kis_tool_brush.h"
+-#include "kis_tool_multihand.h"
+ #include "kis_tool_freehand.h"
+ #include "kis_tool_gradient.h"
+ #include "kis_tool_rectangle.h"
+@@ -47,7 +46,6 @@ DefaultTools::DefaultTools(QObject *parent, const QVariantList &)
+     KoToolRegistry::instance()->add(new KisToolMeasureFactory());
+     KoToolRegistry::instance()->add(new KisToolPathFactory());
+     KoToolRegistry::instance()->add(new KisToolMoveFactory());
+-    KoToolRegistry::instance()->add(new KisToolMultiBrushFactory());
+     KoToolRegistry::instance()->add(new KisToolPencilFactory());
+     KoToolRegistry::instance()->add(new KisToolPanFactory());
+ }
+diff --git a/plugins/tools/selectiontools/CMakeLists.txt b/plugins/tools/selectiontools/CMakeLists.txt
+index 741e5bc..cf840f9 100644
+--- a/plugins/tools/selectiontools/CMakeLists.txt
++++ b/plugins/tools/selectiontools/CMakeLists.txt
+@@ -8,8 +8,6 @@ set(kritaselectiontools_SOURCES
+     kis_tool_select_path.cc
+     kis_tool_select_similar.cc
+     kis_selection_modifier_mapper.cc
+-    KisMagneticWorker.cc
+-    KisToolSelectMagnetic.cc
+ )
+ 
+ qt5_add_resources(kritaselectiontools_SOURCES selectiontools.qrc)
+@@ -30,6 +28,5 @@ install( FILES
+         KisToolSelectRectangular.action
+         KisToolSelectOutline.action
+         KisToolSelectPath.action
+-        KisToolSelectMagnetic.action
+     DESTINATION  ${DATA_INSTALL_DIR}/krita/actions
+ )
+diff --git a/plugins/tools/selectiontools/selection_tools.cc b/plugins/tools/selectiontools/selection_tools.cc
+index 7722e1c..cea1582 100644
+--- a/plugins/tools/selectiontools/selection_tools.cc
++++ b/plugins/tools/selectiontools/selection_tools.cc
+@@ -24,7 +24,6 @@
+ #include "kis_tool_select_elliptical.h"
+ #include "kis_tool_select_path.h"
+ #include "kis_tool_select_similar.h"
+-#include "KisToolSelectMagnetic.h"
+ 
+ K_PLUGIN_FACTORY_WITH_JSON(SelectionToolsFactory, "kritaselectiontools.json", registerPlugin<SelectionTools>();)
+ 
+@@ -39,7 +38,6 @@ SelectionTools::SelectionTools(QObject *parent, const QVariantList &)
+     KoToolRegistry::instance()->add(new KisToolSelectContiguousFactory());
+     KoToolRegistry::instance()->add(new KisToolSelectPathFactory());
+     KoToolRegistry::instance()->add(new KisToolSelectSimilarFactory());
+-    KoToolRegistry::instance()->add(new KisToolSelectMagneticFactory());
+ }
+ 
+ SelectionTools::~SelectionTools()
