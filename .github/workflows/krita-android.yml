@@ -46,7 +46,7 @@ jobs:
       - name: Prepare pinned source and apply patches
         shell: pwsh
         run: |
-          ./tools/krita/prepare-source.ps1 -Destination "$env:RUNNER_TEMP/krita"
+          ./tools/krita/prepare-source.ps1 -Destination "$env:RUNNER_TEMP/krita" -Repository https://github.com/KDE/krita.git
           ./tools/krita/check-source.ps1 -Source "$env:RUNNER_TEMP/krita"
       - name: Build Android APK
         shell: bash

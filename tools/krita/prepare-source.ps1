@@ -1,5 +1,6 @@
 param(
-    [string]$Destination = (Join-Path $PSScriptRoot '../../.tools/krita-source')
+    [string]$Destination = (Join-Path $PSScriptRoot '../../.tools/krita-source'),
+    [string]$Repository = 'https://invent.kde.org/graphics/krita.git'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,7 @@ if (Test-Path -LiteralPath $target) {
     throw "The destination already exists. Choose an empty destination: $target"
 }
 
-git -c core.autocrlf=false -c core.eol=lf clone --depth 1 --branch v5.2.9 https://invent.kde.org/graphics/krita.git $target
+git -c core.autocrlf=false -c core.eol=lf clone --depth 1 --branch v5.2.9 $Repository $target
 if ($LASTEXITCODE -ne 0) { throw 'Cloning Krita failed.' }
 $actual = (git -C $target rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $actual -ne $revision) { throw "Unexpected Krita revision: $actual" }
