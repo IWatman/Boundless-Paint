@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..5be33c1 100644
+index 5ae512c..7609a2f 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -51,7 +51,16 @@ index 5ae512c..5be33c1 100644
  #endif
  
  #include <KisUsageLogger.h>
-@@ -154,6 +170,11 @@
+@@ -128,6 +144,8 @@
+ #include "kis_node.h"
+ #include "KisOpenPane.h"
+ #include "kis_paintop_box.h"
++#include "kis_favorite_resource_manager.h"
++#include "kis_paintop_preset.h"
+ #include "KisPart.h"
+ #include "KisResourceServerProvider.h"
+ #include "kis_signal_compressor_with_param.h"
+@@ -154,6 +172,11 @@
  #include <config-qmdiarea-always-show-subwindow-title.h>
  
  #include <mutex>
@@ -63,7 +72,7 @@ index 5ae512c..5be33c1 100644
  
  class ToolDockerFactory : public KoDockFactoryBase
  {
-@@ -355,7 +376,13 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -355,7 +378,13 @@ KisMainWindow::KisMainWindow(QUuid uuid)
  #ifndef Q_OS_HAIKU
      d->themeManager = new Digikam::ThemeManager(group.readEntry("Theme", "Krita dark"), this);
  #endif
@@ -77,7 +86,7 @@ index 5ae512c..5be33c1 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +630,327 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,439 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -104,7 +113,79 @@ index 5ae512c..5be33c1 100644
 +        }
 +    };
 +    addQuickAction("eraser_preset_action", "draw-eraser");
-+    addQuickAction("show_brush_presets", "draw-freehand");
++    auto *presets = quickTools->addAction(KisIconUtils::loadIcon("draw-freehand"), i18n("Brush presets"));
++    auto *resources = d->viewManager->canvasResourceProvider();
++    auto recentPresets = std::make_shared<QList<KisPaintOpPresetWSP>>();
++    auto updatePreset = [presets, recentPresets](const KisPaintOpPresetSP preset) {
++        if (!preset) return;
++        presets->setIcon(QIcon(QPixmap::fromImage(preset->image())));
++        presets->setToolTip(preset->name());
++        recentPresets->removeAll(preset.toWeakRef());
++        recentPresets->prepend(preset.toWeakRef());
++        if (recentPresets->size() > 5) recentPresets->removeLast();
++    };
++    connect(resources, &KisCanvasResourceProvider::sigPaintOpPresetChanged, presets, updatePreset);
++    updatePreset(resources->currentPreset());
++    connect(presets, &QAction::triggered, this, [this, recentPresets] {
++        auto *view = d->viewManager;
++        auto *favorites = view->paintOpBox()->favoriteResourcesManager();
++        const auto images = favorites->favoritePresetImages();
++        const auto names = favorites->favoritePresetNamesList();
++        QDialog dialog(this, Qt::Dialog | Qt::FramelessWindowHint);
++        auto *layout = new QVBoxLayout(&dialog);
++        auto *recent = new QHBoxLayout();
++        layout->addWidget(new QLabel(i18n("Recent brushes"), &dialog));
++        layout->addLayout(recent);
++        for (const auto &item : *recentPresets) {
++            const auto preset = item.toStrongRef();
++            if (!preset || !preset->valid()) continue;
++            auto *button = new QToolButton(&dialog);
++            button->setIcon(QIcon(QPixmap::fromImage(preset->image())));
++            button->setIconSize(QSize(40, 40));
++            button->setFixedSize(48, 48);
++            button->setToolTip(preset->name());
++            recent->addWidget(button);
++            connect(button, &QToolButton::clicked, &dialog, [view, &dialog, preset] {
++                dialog.accept();
++                view->paintOpBox()->restoreResource(preset);
++            });
++        }
++        recent->addStretch();
++        layout->addWidget(new QLabel(i18n("Favorites"), &dialog));
++        auto *grid = new QGridLayout();
++        layout->addLayout(grid);
++        const int count = qMin(12, qMin(images.size(), names.size()));
++        for (int i = 0; i < count; ++i) {
++            auto *button = new QToolButton(&dialog);
++            button->setIcon(QIcon(QPixmap::fromImage(images.at(i))));
++            button->setToolTip(names.at(i));
++            button->setIconSize(QSize(52, 52));
++            button->setFixedSize(64, 64);
++            grid->addWidget(button, i / 4, i % 4);
++            connect(button, &QToolButton::clicked, &dialog, [&, i] {
++                dialog.accept();
++                favorites->slotChangeActivePaintop(i);
++            });
++        }
++        auto addButton = [&](const char *id, const QString &label) {
++            auto *action = view->actionCollection()->action(id);
++            if (!action) return;
++            auto *button = new QPushButton(label, &dialog);
++            button->setMinimumHeight(44);
++            layout->addWidget(button);
++            connect(button, &QPushButton::clicked, &dialog, [&, action] {
++                dialog.accept();
++                action->trigger();
++            });
++        };
++        addButton("show_brush_presets", i18n("All brush presets"));
++        addButton("show_brush_editor", i18n("Brush settings"));
++        auto *close = new QPushButton(i18n("Close"), &dialog);
++        layout->addWidget(close);
++        connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
++        dialog.move(mapToGlobal(QPoint(50, menuBar()->height() + 10)));
++        dialog.exec();
++    });
 +    auto addResourceSlider = [this, quickTools](const QString &label, const char *icon, bool size) {
 +        QAction *action = quickTools->addAction(KisIconUtils::loadIcon(icon), label);
 +        connect(action, &QAction::triggered, this, [this, quickTools, action, size] {
@@ -137,15 +218,18 @@ index 5ae512c..5be33c1 100644
 +    };
 +    addResourceSlider(i18n("Brush size"), "brushsize-increase", true);
 +    addResourceSlider(i18n("Brush opacity"), "opacity-increase", false);
-+    KisCanvasResourceProvider *resources = d->viewManager->canvasResourceProvider();
 +    QAction *colorAction = quickTools->addAction(KisIconUtils::loadIcon("palette-library"), i18n("Color"));
-+    auto updateColorIcon = [colorAction](const KoColor &color) {
++    auto displayColor = [this](const KoColor &color) {
++        auto *canvas = d->viewManager->canvasBase();
++        return canvas ? canvas->displayColorConverter()->toQColor(color) : color.toQColor();
++    };
++    auto updateColorIcon = [colorAction, displayColor](const KoColor &color) {
 +        QPixmap pixmap(48, 48);
 +        pixmap.fill(Qt::transparent);
 +        QPainter painter(&pixmap);
 +        painter.setRenderHint(QPainter::Antialiasing);
 +        painter.setPen(QPen(QColor(160, 160, 160), 2));
-+        painter.setBrush(color.toQColor());
++        painter.setBrush(displayColor(color));
 +        painter.drawEllipse(QRect(3, 3, 42, 42));
 +        colorAction->setIcon(QIcon(pixmap));
 +    };
@@ -154,7 +238,7 @@ index 5ae512c..5be33c1 100644
 +            [resources, updateColorIcon](QMdiSubWindow *window) {
 +        if (window) updateColorIcon(resources->fgColor());
 +    });
-+    connect(colorAction, &QAction::triggered, this, [this, resources] {
++    connect(colorAction, &QAction::triggered, this, [this, resources, displayColor] {
 +        QDialog dialog(this);
 +        dialog.setWindowTitle(i18n("Color"));
 +        dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
@@ -198,14 +282,51 @@ index 5ae512c..5be33c1 100644
 +        layout->addLayout(swatches);
 +
 +        auto editForeground = std::make_shared<bool>(true);
-+        auto refreshSwatches = [resources, foreground, background, editForeground] {
++        auto refreshSwatches = [resources, foreground, background, editForeground, displayColor] {
 +            auto setSwatch = [](QToolButton *button, const QColor &color, bool selected) {
 +                button->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 3px solid %2; border-radius: 22px; }")
 +                                      .arg(color.name(), selected ? QStringLiteral("#ef4057") : QStringLiteral("#888888")));
 +            };
-+            setSwatch(foreground, resources->fgColor().toQColor(), *editForeground);
-+            setSwatch(background, resources->bgColor().toQColor(), !*editForeground);
++            setSwatch(foreground, displayColor(resources->fgColor()), *editForeground);
++            setSwatch(background, displayColor(resources->bgColor()), !*editForeground);
 +        };
++        auto *swap = new QToolButton(&dialog);
++        swap->setText(QStringLiteral("⇄"));
++        swap->setToolTip(i18n("Swap foreground and background colors"));
++        swap->setFixedSize(44, 44);
++        swatches->insertWidget(2, swap);
++        connect(swap, &QToolButton::clicked, &dialog, [=] {
++            const KoColor previous = resources->fgColor();
++            resources->setFGColor(resources->bgColor());
++            resources->setBGColor(previous);
++            selector->slotSetColor(*editForeground ? resources->fgColor() : resources->bgColor());
++            refreshSwatches();
++        });
++        auto *sample = new QToolButton(&dialog);
++        sample->setIcon(KisIconUtils::loadIcon("krita_tool_color_sampler"));
++        sample->setToolTip(i18n("Sample color"));
++        sample->setFixedSize(44, 44);
++        swatches->addWidget(sample);
++        connect(sample, &QToolButton::clicked, &dialog, [&dialog] {
++            dialog.accept();
++            KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaSelected/KisToolColorSampler"));
++        });
++        auto *history = d->viewManager->paintOpBox()->favoriteResourcesManager();
++        auto *recent = new QHBoxLayout();
++        layout->addLayout(recent);
++        for (int i = 0; i < qMin(6, history->recentColorsTotal()); ++i) {
++            const KoColor color = history->recentColorAt(i);
++            auto *button = new QToolButton(&dialog);
++            button->setFixedSize(40, 40);
++            button->setStyleSheet(QStringLiteral("background: %1; border-radius: 8px;").arg(displayColor(color).name()));
++            recent->addWidget(button);
++            connect(button, &QToolButton::clicked, &dialog, [=] {
++                if (*editForeground) resources->setFGColor(color);
++                else resources->setBGColor(color);
++                selector->slotSetColor(color);
++                refreshSwatches();
++            });
++        }
 +        connect(foreground, &QToolButton::clicked, &dialog, [resources, selector, editForeground, refreshSwatches] {
 +            *editForeground = true;
 +            selector->slotSetColor(resources->fgColor());
@@ -405,7 +526,7 @@ index 5ae512c..5be33c1 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +1890,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2004,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
