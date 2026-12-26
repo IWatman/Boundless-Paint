@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..7609a2f 100644
+index 5ae512c..9c7cd7a 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -86,7 +86,7 @@ index 5ae512c..7609a2f 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +632,439 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,502 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -443,51 +443,114 @@ index 5ae512c..7609a2f 100644
 +        header->addWidget(closeButton);
 +        layout->addLayout(header);
 +        auto *tabs = new QTabWidget(&dialog);
++        tabs->setStyleSheet(QStringLiteral("QTabBar::tab { min-width: 115px; min-height: 42px; }"));
 +        layout->addWidget(tabs);
 +
-+        using ToolEntry = QPair<QString, QString>;
-+        auto addToolsTab = [&dialog, tabs](const QString &title, const QList<ToolEntry> &tools) {
-+            auto *page = new QWidget(tabs);
-+            auto *grid = new QGridLayout(page);
-+            int position = 0;
-+            for (const ToolEntry &entry : tools) {
-+                const QString &id = entry.first;
-+                KoToolFactoryBase *factory = KoToolRegistry::instance()->value(id);
-+                if (!factory) continue;
-+                auto *button = new QToolButton(page);
-+                button->setText(entry.second);
-+                button->setToolTip(factory->toolTip());
-+                button->setIcon(KisIconUtils::loadIcon(factory->iconName()));
-+                button->setIconSize(QSize(32, 32));
-+                button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-+                button->setAutoRaise(true);
-+                button->setMinimumSize(100, 80);
-+                KAcceleratorManager::setNoAccel(button);
-+                connect(button, &QToolButton::clicked, &dialog, [&dialog, id] {
-+                    dialog.accept();
-+                    KoToolManager::instance()->switchToolRequested(id);
-+                });
-+                grid->addWidget(button, position / 4, position % 4);
-+                ++position;
++        using Entry = QPair<QString, QString>;
++        using Group = QPair<QString, QList<Entry>>;
++        auto addToolsTab = [this, &dialog, tabs](const QString &title, const QList<Group> &groups) {
++            auto *scroll = new QScrollArea(tabs);
++            scroll->setWidgetResizable(true);
++            scroll->setFrameShape(QFrame::NoFrame);
++            QScroller::grabGesture(scroll->viewport(), QScroller::TouchGesture);
++            auto *page = new QWidget(scroll);
++            auto *column = new QVBoxLayout(page);
++            const int columns = qBound(2, (dialog.width() - 70) / 104, 4);
++            for (const auto &group : groups) {
++                auto *grid = new QGridLayout();
++                int position = 0;
++                for (const auto &entry : group.second) {
++                    const QString id = entry.first;
++                    auto *factory = KoToolRegistry::instance()->value(id);
++                    QAction *action = factory ? nullptr : d->viewManager->actionCollection()->action(id);
++                    if (!factory && !action) continue;
++                    auto *button = new QToolButton(page);
++                    button->setText(entry.second);
++                    button->setToolTip(factory ? factory->toolTip() : action->text());
++                    button->setIcon(factory ? KisIconUtils::loadIcon(factory->iconName()) : action->icon());
++                    if (button->icon().isNull()) {
++                        const QMap<QString, QString> icons = {
++                            {"invert_selection", "filter-invert"}, {"layersize", "transform_icons_main"},
++                            {"krita_filter_hsvadjustment", "extended_color_selector"},
++                            {"krita_filter_colorbalance", "color-adjustment-mode-channels"},
++                            {"krita_filter_desaturate", "color-adjustment-mode-lightness"},
++                            {"imagesize", "transform_icons_main"}, {"canvassize", "tool_rect_selection"}
++                        };
++                        button->setIcon(KisIconUtils::loadIcon(icons.value(id, QStringLiteral("configure"))));
++                    }
++                    button->setIconSize(QSize(32, 32));
++                    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
++                    button->setAutoRaise(true);
++                    button->setMinimumSize(74, 76);
++                    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++                    KAcceleratorManager::setNoAccel(button);
++                    if (action) {
++                        button->setEnabled(action->isEnabled());
++                        button->setCheckable(action->isCheckable());
++                        button->setChecked(action->isChecked());
++                    }
++                    connect(button, &QToolButton::clicked, &dialog, [&dialog, id, action] {
++                        dialog.accept();
++                        if (action) action->trigger();
++                        else KoToolManager::instance()->switchToolRequested(id);
++                    });
++                    grid->addWidget(button, position / columns, position % columns);
++                    ++position;
++                }
++                if (!position) {
++                    delete grid;
++                    continue;
++                }
++                auto *heading = new QLabel(group.first, page);
++                heading->setStyleSheet(QStringLiteral("font-weight: bold; padding: 6px;"));
++                column->addWidget(heading);
++                column->addLayout(grid);
++                for (int i = 0; i < columns; ++i) grid->setColumnStretch(i, 1);
 +            }
-+            grid->setRowStretch((position + 3) / 4, 1);
-+            tabs->addTab(page, title);
++            column->addStretch();
++            scroll->setWidget(page);
++            tabs->addTab(scroll, title);
 +        };
-+        addToolsTab(i18n("Create"), {{QStringLiteral("KritaFill/KisToolFill"), i18n("Fill")},
-+                                     {QStringLiteral("KritaFill/KisToolGradient"), i18n("Gradient")},
-+                                     {QStringLiteral("KritaShape/KisToolLine"), i18n("Line")},
-+                                     {QStringLiteral("KritaShape/KisToolRectangle"), i18n("Rectangle")},
-+                                     {QStringLiteral("KritaShape/KisToolEllipse"), i18n("Ellipse")}});
-+        addToolsTab(i18n("Edit"), {{QStringLiteral("KisToolSelectOutline"), i18n("Lasso")},
-+                                   {QStringLiteral("KisToolSelectRectangular"), i18n("Rectangle")},
-+                                   {QStringLiteral("KisToolSelectContiguous"), i18n("Wand")},
-+                                   {QStringLiteral("KisToolSelectPolygonal"), i18n("Polygon")},
-+                                   {QStringLiteral("KisToolSelectElliptical"), i18n("Ellipse")},
-+                                   {QStringLiteral("KisToolSelectSimilar"), i18n("Color")},
-+                                   {QStringLiteral("KritaTransform/KisToolMove"), i18n("Move")},
-+                                   {QStringLiteral("KisToolTransform"), i18n("Transform")},
-+                                   {QStringLiteral("KisToolCrop"), i18n("Crop")},
-+                                   {QStringLiteral("KritaSelected/KisToolColorSampler"), i18n("Sample")}});
++        addToolsTab(i18n("Create"), {
++            {i18n("Tools"), {{"KritaFill/KisToolFill", i18n("Fill")},
++                             {"KritaFill/KisToolGradient", i18n("Gradient")},
++                             {"KisToolEncloseAndFill", i18n("Enclose and fill")},
++                             {"KritaSelected/KisToolColorSampler", i18n("Sample")}}},
++            {i18n("Shapes"), {{"KritaShape/KisToolLine", i18n("Line")},
++                              {"KritaShape/KisToolRectangle", i18n("Rectangle")},
++                              {"KritaShape/KisToolEllipse", i18n("Ellipse")},
++                              {"KisToolPolygon", i18n("Polygon")},
++                              {"KisToolPolyline", i18n("Polyline")}}},
++            {i18n("Symmetry"), {{"hmirror_action", i18n("Horizontal")},
++                                {"vmirror_action", i18n("Vertical")}}},
++            {i18n("Perspective"), {{"KisAssistantTool", i18n("Assistants")}}},
++            {i18n("Canvas"), {{"zoom_to_fit", i18n("Fit")},
++                              {"mirror_canvas", i18n("Mirror")},
++                              {"rotate_canvas_right", i18n("Rotate")},
++                              {"reset_canvas_rotation", i18n("Reset")}}}
++        });
++        addToolsTab(i18n("Edit"), {
++            {i18n("Selection"), {{"KisToolSelectOutline", i18n("Lasso")},
++                                 {"KisToolSelectRectangular", i18n("Rectangle")},
++                                 {"KisToolSelectContiguous", i18n("Wand")},
++                                 {"KisToolSelectPolygonal", i18n("Polygon")},
++                                 {"KisToolSelectElliptical", i18n("Ellipse")},
++                                 {"KisToolSelectSimilar", i18n("Color")},
++                                 {"KisToolSelectPath", i18n("Path")},
++                                 {"select_all", i18n("Select All")},
++                                 {"deselect", i18n("Deselect")},
++                                 {"invert_selection", i18n("Invert")}}},
++            {i18n("Transform"), {{"KritaTransform/KisToolMove", i18n("Move")},
++                                 {"KisToolTransform", i18n("Transform")},
++                                 {"rotateLayerCW90", i18n("Rotate")},
++                                 {"layersize", i18n("Scale")}}},
++            {i18n("Adjust"), {{"krita_filter_hsvadjustment", i18n("HSV/HSL")},
++                              {"krita_filter_colorbalance", i18n("Color Balance")},
++                              {"krita_filter_desaturate", i18n("Desaturate")}}},
++            {i18n("Canvas"), {{"KisToolCrop", i18n("Crop")},
++                              {"imagesize", i18n("Image Size")},
++                              {"canvassize", i18n("Canvas Size")}}}
++        });
 +        dialog.move(mapToGlobal(QPoint(qMax(0, width() - dialog.width() - 8), menuBar()->height() + 8)));
 +        dialog.exec();
 +    });
@@ -526,7 +589,7 @@ index 5ae512c..7609a2f 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +2004,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2067,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
