@@ -8,6 +8,7 @@ export KDECI_ANDROID_SDK_ROOT=/opt/android-tooling/sdk KDECI_ANDROID_NDK_ROOT=/o
 export ANDROID_HOME="$KDECI_ANDROID_SDK_ROOT" ANDROID_SDK_ROOT="$KDECI_ANDROID_SDK_ROOT"
 export CI_COMMIT_SHORT_SHA=ac6cae86
 export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.workers.max=1"
+mkdir -p /build
 cd /build
 
 fetch_repo() {

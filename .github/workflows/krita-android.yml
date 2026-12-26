@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
-          docker run --rm -v "$RUNNER_TEMP/krita:/source:ro" -v "$RUNNER_TEMP/out:/out" \
+          docker run --rm --user 0:0 -e HOME=/root -v "$RUNNER_TEMP/krita:/source:ro" -v "$RUNNER_TEMP/out:/out" \
             -v "$PWD/tools/krita/ci-build.sh:/ci-build.sh:ro" \
             -e BP_VERSION -e BP_VERSION_CODE -e BP_APPLICATION_ID -e BP_PACKAGE_TYPE \
             invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2 \
