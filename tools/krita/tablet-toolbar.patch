@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..9c7cd7a 100644
+index 5ae512c..db8c7e3 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -86,19 +86,33 @@ index 5ae512c..9c7cd7a 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +632,502 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,514 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
 +#ifdef Q_OS_ANDROID
 +    // Keep Krita's actions and document model; expose frequently used controls
 +    // in a touch-sized vertical strip while the tablet interface is developed.
-+    auto *quickTools = new QToolBar(i18n("Quick tools"), this);
-+    quickTools->setObjectName(QStringLiteral("BoundlessQuickTools"));
-+    quickTools->setMovable(false);
-+    quickTools->setFloatable(false);
-+    quickTools->setIconSize(QSize(32, 32));
-+    quickTools->setToolButtonStyle(Qt::ToolButtonIconOnly);
++    auto makeBar = [this](const QString &name, const QString &label) {
++        auto *bar = new QToolBar(label, this);
++        bar->setObjectName(name);
++        bar->setMovable(false);
++        bar->setFloatable(false);
++        bar->setIconSize(QSize(26, 26));
++        bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
++        bar->setStyleSheet(QStringLiteral(
++            "QToolBar { background: #222426; border: 0; spacing: 2px; padding: 2px; }"
++            "QToolButton { border: 0; min-width: 40px; min-height: 40px; border-radius: 6px; }"
++            "QToolButton:checked, QToolButton:pressed { background: #45484b; }"));
++        return bar;
++    };
++    auto *top = makeBar(QStringLiteral("BoundlessCommandBar"), i18n("Commands"));
++    auto *bottom = makeBar(QStringLiteral("BoundlessHistoryBar"), i18n("History"));
++    auto *home = top->addAction(KisIconUtils::loadIcon("go-home"), i18n("Home"));
++    connect(home, &QAction::triggered, this, [this] { slotFileCloseAll(); });
++    auto *space = new QWidget(top);
++    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
++    top->addWidget(space);    auto *quickTools = makeBar(QStringLiteral("BoundlessQuickTools"), i18n("Quick tools"));
 +    auto *brush = quickTools->addAction(KisIconUtils::loadIcon("draw-freehand"), i18n("Brush"));
 +    connect(brush, &QAction::triggered, this, [this] {
 +        if (QAction *eraser = d->viewManager->actionCollection()->action("eraser_preset_action")) {
@@ -106,13 +120,13 @@ index 5ae512c..9c7cd7a 100644
 +        }
 +        KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
 +    });
-+    auto addQuickAction = [&](const char *id, const char *icon) {
++    auto addQuickAction = [&](QToolBar *bar, const char *id, const char *icon) {
 +        if (QAction *action = d->viewManager->actionCollection()->action(id)) {
 +            if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon(icon));
-+            quickTools->addAction(action);
++            bar->addAction(action);
 +        }
 +    };
-+    addQuickAction("eraser_preset_action", "draw-eraser");
++    addQuickAction(quickTools, "eraser_preset_action", "draw-eraser");
 +    auto *presets = quickTools->addAction(KisIconUtils::loadIcon("draw-freehand"), i18n("Brush presets"));
 +    auto *resources = d->viewManager->canvasResourceProvider();
 +    auto recentPresets = std::make_shared<QList<KisPaintOpPresetWSP>>();
@@ -405,32 +419,31 @@ index 5ae512c..9c7cd7a 100644
 +                    [tree] { QTimer::singleShot(0, tree, &QTreeView::expandAll); });
 +            tree->expandAll();
 +            panel->hide();
-+            QAction *action = quickTools->addAction(KisIconUtils::loadIcon("all-layers"), i18n("Layers"));
++            QAction *action = top->addAction(KisIconUtils::loadIcon("all-layers"), i18n("Layers"));
 +            connect(action, &QAction::triggered, panel, [this, panel, layers] {
 +                if (panel->isVisible()) {
 +                    panel->hide();
 +                } else {
 +                    layers->hide();
-+                    panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
-+                                       qMax(100, qMin(520, height() - menuBar()->height() - 16)));
++                    panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 56, 108,
++                                       qMax(100, qMin(520, height() - menuBar()->height() - 112)));
 +                    panel->show();
 +                    panel->raise();
 +                }
 +            });
-+            connect(d->mdiArea, &QMdiArea::subWindowActivated, panel,
-+                    [panel](QMdiSubWindow *window) { if (!window) panel->hide(); });
++            connect(d->mdiArea, &QMdiArea::subWindowActivated, panel, &QWidget::hide);
 +        } else {
 +            QAction *action = layers->toggleViewAction();
 +            if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon("paintLayer"));
-+            quickTools->addAction(action);
++            top->addAction(action);
 +        }
 +    }
-+    auto *toolsPanel = quickTools->addAction(KisIconUtils::loadIcon("transform_icons_main"), i18n("Tools"));
++    auto *toolsPanel = top->addAction(KisIconUtils::loadIcon("transform_icons_main"), i18n("Tools"));
 +    connect(toolsPanel, &QAction::triggered, this, [this] {
 +        QDialog dialog(this);
 +        dialog.setWindowTitle(i18n("Tools"));
 +        dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
-+        dialog.resize(qMin(520, width() - 32), qMax(300, height() - menuBar()->height() - 24));
++        dialog.resize(qMin(520, width() - 32), qMax(240, height() - menuBar()->height() - 112));
 +        auto *layout = new QVBoxLayout(&dialog);
 +        auto *header = new QHBoxLayout();
 +        header->addWidget(new QLabel(i18n("Tools"), &dialog));
@@ -551,37 +564,36 @@ index 5ae512c..9c7cd7a 100644
 +                              {"imagesize", i18n("Image Size")},
 +                              {"canvassize", i18n("Canvas Size")}}}
 +        });
-+        dialog.move(mapToGlobal(QPoint(qMax(0, width() - dialog.width() - 8), menuBar()->height() + 8)));
++        dialog.move(mapToGlobal(QPoint(qMax(0, width() - dialog.width() - 8), menuBar()->height() + 56)));
 +        dialog.exec();
 +    });
 +    if (d->toolOptionsDocker) {
 +        QAction *action = d->toolOptionsDocker->toggleViewAction();
 +        if (action->icon().isNull()) action->setIcon(KisIconUtils::loadIcon("configure"));
-+        quickTools->addAction(action);
++        top->addAction(action);
 +    }
-+    addQuickAction("edit_undo", "edit-undo");
-+    addQuickAction("edit_redo", "edit-redo");
++    addQuickAction(bottom, "edit_undo", "edit-undo");
++    addQuickAction(bottom, "edit_redo", "edit-redo");
++    addToolBar(Qt::TopToolBarArea, top);
++    addToolBar(Qt::BottomToolBarArea, bottom);
++    bottom->addAction(colorAction);
 +    addToolBar(Qt::LeftToolBarArea, quickTools);
-+    quickTools->setVisible(d->mdiArea->activeSubWindow() != nullptr);
++    for (auto *bar : {quickTools, top, bottom}) bar->setVisible(d->mdiArea->activeSubWindow() != nullptr);
 +    connect(d->mdiArea, &QMdiArea::subWindowActivated, quickTools,
-+            [this, quickTools](QMdiSubWindow *window) {
-+        quickTools->setVisible(window != nullptr);
-+        if (!window || KisConfig(true).readEntry("BoundlessTabletLayoutInitializedV4", false)) return;
-+
-+        // Krita restores the document layout while opening a view. Apply the
-+        // first-run layout after that restoration, then honor later changes.
-+        QTimer::singleShot(0, this, [this, quickTools] {
-+            KisConfig tabletConfig(false);
-+            if (tabletConfig.readEntry("BoundlessTabletLayoutInitializedV4", false)) return;
++            [this, quickTools, top, bottom](QMdiSubWindow *window) {
++        for (auto *bar : {quickTools, top, bottom}) bar->setVisible(window != nullptr);
++        if (!window) return;
++        QTimer::singleShot(0, this, [this, quickTools, top, bottom] {
++            if (!d->mdiArea->activeSubWindow()) return;
 +            for (QDockWidget *dock : dockWidgets()) {
 +                if (dock) dock->hide();
 +            }
 +            for (QToolBar *toolbar : findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly)) {
-+                if (toolbar != quickTools) toolbar->hide();
++                if (toolbar != quickTools && toolbar != top && toolbar != bottom) toolbar->hide();
 +            }
-+            saveMainWindowSettings(d->windowStateConfig);
-+            d->windowStateConfig.sync();
-+            tabletConfig.writeEntry("BoundlessTabletLayoutInitializedV4", true);
++            menuBar()->show();
++            statusBar()->hide();
++            for (auto *bar : {quickTools, top, bottom}) bar->show();
 +        });
 +    });
 +#endif
@@ -589,14 +601,14 @@ index 5ae512c..9c7cd7a 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +2067,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2079,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
 +#ifdef Q_OS_ANDROID
 +    if (QFrame *panel = findChild<QFrame *>(QStringLiteral("BoundlessLayerPanel"))) {
-+        panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 8, 108,
-+                           qMax(100, qMin(520, height() - menuBar()->height() - 16)));
++        panel->setGeometry(qMax(0, width() - 116), menuBar()->height() + 56, 108,
++                           qMax(100, qMin(520, height() - menuBar()->height() - 112)));
 +    }
 +#endif
  }
