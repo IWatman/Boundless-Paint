@@ -27,6 +27,9 @@ try {
     foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot 'android') -Filter '*.kt') {
         $files["packaging/android/apk/src/org/krita/android/$($file.Name)"] = "android/$($file.Name)"
     }
+    foreach ($name in 'UpdateChecker.kt','UpdateInstaller.kt','Version.kt') {
+        $files["packaging/android/apk/src/app/painter/update/$name"] = "../../app/src/main/kotlin/app/painter/update/$name"
+    }
     if (Compare-Object @($extra) @($files.Keys)) { throw "Unexpected source list: $extra" }
     foreach ($name in $files.Keys) {
         $tracked = Get-FileHash (Join-Path $PSScriptRoot $files[$name])

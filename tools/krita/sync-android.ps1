@@ -7,3 +7,8 @@ foreach ($name in 'DriveApi.kt','DriveModels.kt','DriveSettings.kt','DriveAuthCo
     Copy-Item (Join-Path $PSScriptRoot "../../app/src/main/kotlin/app/painter/drive/$name") $drive
 }
 Copy-Item (Join-Path $PSScriptRoot 'android/*.kt') (Join-Path $src 'org/krita/android')
+$update = Join-Path $src 'app/painter/update'
+New-Item -ItemType Directory -Force -Path $update | Out-Null
+foreach ($name in 'UpdateChecker.kt','UpdateInstaller.kt','Version.kt') {
+    Copy-Item (Join-Path $PSScriptRoot "../../app/src/main/kotlin/app/painter/update/$name") $update
+}

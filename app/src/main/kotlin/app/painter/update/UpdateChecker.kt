@@ -35,6 +35,9 @@ class UpdateChecker(private val repo: String) {
         latestExperimentalUpdate(fetchReleases(), currentVersion, repo)
     }
 
+    suspend fun checkKrita(currentVersion: String, abi: String, preview: Boolean): UpdateInfo? =
+        withContext(Dispatchers.IO) { latestKritaUpdate(fetchReleases(), currentVersion, repo, abi, preview) }
+
     private fun fetchReleases(): String {
         val connection = URL("$API_URL/repos/$repo/releases?per_page=$MAX_RELEASES")
             .openConnection() as HttpURLConnection
@@ -119,6 +122,32 @@ internal fun latestExperimentalUpdate(json: String, currentVersion: String, repo
             apkUrl = url,
             apkSize = asset.stringOrNull("size")?.toLongOrNull() ?: 0L,
         )
+    }.maxByOrNull { it.version }
+}
+
+internal fun latestKritaUpdate(
+    json: String, currentVersion: String, repo: String, abi: String, preview: Boolean,
+): UpdateInfo? {
+    val current = Version.parse(currentVersion) ?: return null
+    if (abi !in setOf("arm64-v8a", "x86_64")) return null
+    val releases = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return null
+    val tagPattern = Regex("""bp-krita-v((?:0|[1-9]\d?)\.(?:0|[1-9]\d?)\.(?:0|[1-9]\d?)(?:-alpha\.(?:0|[1-9]\d{0,2}))?)""")
+    return releases.take(100).mapNotNull { item ->
+        val release = item as? JsonObject ?: return@mapNotNull null
+        if ((release["draft"] as? JsonPrimitive)?.booleanOrNull != false ||
+            (release["prerelease"] as? JsonPrimitive)?.booleanOrNull != preview) return@mapNotNull null
+        val tag = release.stringOrNull("tag_name") ?: return@mapNotNull null
+        val text = tagPattern.matchEntire(tag)?.groupValues?.get(1) ?: return@mapNotNull null
+        val version = Version.parse(text) ?: return@mapNotNull null
+        if (version <= current || (version.preRelease != null) != preview) return@mapNotNull null
+        val name = "boundless-paint-krita-$text-$abi.apk"
+        val url = "https://github.com/$repo/releases/download/$tag/$name"
+        val asset = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.firstOrNull {
+            it.stringOrNull("name") == name && it.stringOrNull("browser_download_url") == url
+        } ?: return@mapNotNull null
+        val size = asset.stringOrNull("size")?.toLongOrNull() ?: return@mapNotNull null
+        if (size !in 1..1_000_000_000L) return@mapNotNull null
+        UpdateInfo(version, tag, release.stringOrNull("body").orEmpty(), url, size)
     }.maxByOrNull { it.version }
 }
 

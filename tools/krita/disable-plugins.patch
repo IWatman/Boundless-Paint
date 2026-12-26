@@ -217,19 +217,29 @@ index 3c89b4e..f7ad144 100644
      action = actionManager->createAction("toggle_layer_alpha_lock");
      connect(action, SIGNAL(triggered()), this, SLOT(toggleAlphaLock()));
 diff --git a/packaging/android/apk/AndroidManifest.xml b/packaging/android/apk/AndroidManifest.xml
-index ff50200..b7c5ed3 100644
+index ff50200..9c6877e 100644
 --- a/packaging/android/apk/AndroidManifest.xml
 +++ b/packaging/android/apk/AndroidManifest.xml
-@@ -139,6 +139,7 @@
+@@ -2,6 +2,7 @@
+ <manifest package="org.krita" xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
+ 
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+ 
+     <application android:hardwareAccelerated="true"
+                  android:name="org.qtproject.qt5.android.bindings.QtApplication"
+@@ -139,6 +140,9 @@
          </activity>
  
          <activity android:name="org.qtproject.qt5.android.bindings.QtActivity" />
 +        <activity android:name="org.krita.android.DriveActivity" android:exported="false" />
++        <activity android:name="org.krita.android.UpdateActivity" android:exported="false" />
++        <receiver android:name="app.painter.update.UpdateInstallReceiver" android:exported="false" />
  
          <service android:name=".android.DocumentSaverService"
              android:foregroundServiceType="shortService"
 diff --git a/packaging/android/apk/build.gradle b/packaging/android/apk/build.gradle
-index 42571f8..2c66061 100644
+index 42571f8..100e090 100644
 --- a/packaging/android/apk/build.gradle
 +++ b/packaging/android/apk/build.gradle
 @@ -6,6 +6,7 @@ buildscript {
@@ -260,16 +270,25 @@ index 42571f8..2c66061 100644
      /**
       * We store the application ID in both, `namespace` tag and in the
       * `package` attribute in the manifest, because androiddeployqt from Qt 5.15.x
-@@ -199,7 +206,7 @@ android {
+@@ -198,13 +205,14 @@ android {
+     def versionRelease  = 34 // 5.2.9 was released with version '34', increment on releasing
  
      defaultConfig {
++        applicationId System.getenv('BP_APPLICATION_ID') ?: 'org.krita'
          compileSdk androidCompileSdkVersion.toInteger()
 -        ndkVersion "27.2.12479018"
 +        ndkVersion "27.3.13750724"
  
          targetSdkVersion 34
          minSdkVersion 24
-@@ -241,5 +248,10 @@ android {
+-        versionCode project.ext.constant * 1000000 + versionMajor * 10000 + versionMinor * 100 + versionRelease
+-        versionName "5.2.9"
++        versionCode System.getenv('BP_VERSION_CODE')?.toInteger() ?: 5050234
++        versionName System.getenv('BP_VERSION') ?: "5.2.9"
+         def unstableSuffix = System.getenv('KRITA_UNSTABLE_PACKAGE_SUFFIX')
+         archivesBaseName = System.getenv('KRITA_BUILD_APPBUNDLE') ? "krita-$versionName$unstableSuffix" : "krita-$abi-$versionName$unstableSuffix"
+     }
+@@ -241,5 +249,10 @@ android {
  dependencies {
      implementation 'com.android.billingclient:billing:7.1.1'
      implementation 'androidx.annotation:annotation:1.9.0'
@@ -280,6 +299,18 @@ index 42571f8..2c66061 100644
 +    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
      implementation files("libs/SDL2Android.jar")
  }
+diff --git a/packaging/android/apk/src/org/krita/android/MainActivity.java b/packaging/android/apk/src/org/krita/android/MainActivity.java
+index ecaf7e9..b2a493e 100644
+--- a/packaging/android/apk/src/org/krita/android/MainActivity.java
++++ b/packaging/android/apk/src/org/krita/android/MainActivity.java
+@@ -55,6 +55,7 @@ public class MainActivity extends QtActivity {
+         new ConfigsManager().handleAssets(this);
+ 
+         DonationHelper.getInstance();
++        UpdateActivity.checkOnLaunch(this);
+     }
+ 
+     @Override
 diff --git a/plugins/dockers/CMakeLists.txt b/plugins/dockers/CMakeLists.txt
 index 450998b..067b934 100644
 --- a/plugins/dockers/CMakeLists.txt

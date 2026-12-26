@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..8094f41 100644
+index 5ae512c..d3e1046 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -86,7 +86,7 @@ index 5ae512c..8094f41 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +632,527 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,537 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -113,6 +113,16 @@ index 5ae512c..8094f41 100644
 +    auto *space = new QWidget(top);
 +    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 +    top->addWidget(space);
++    auto *updates = top->addAction(KisIconUtils::loadIcon("view-refresh"), i18n("Check for updates"));
++    connect(updates, &QAction::triggered, this, [this] {
++        if (activeKisView() && activeKisView()->document()->isModified()) {
++            QMessageBox::information(this, i18n("Updates"), i18n("Save the document before updating."));
++            return;
++        }
++        const auto activity = QtAndroid::androidActivity();
++        QAndroidJniObject::callStaticMethod<void>("org/krita/android/UpdateActivity", "open",
++            "(Landroid/app/Activity;)V", activity.object());
++    });
 +    auto *drive = top->addAction(KisIconUtils::loadIcon("document-save"), i18n("Google Drive"));
 +    connect(drive, &QAction::triggered, this, [this] {
 +        const auto activity = QtAndroid::androidActivity();
@@ -614,7 +624,7 @@ index 5ae512c..8094f41 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +2092,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2102,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
