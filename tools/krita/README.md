@@ -1,5 +1,11 @@
 # Krita Android build notes
 
+## GitHub builds
+
+The workflow `.github/workflows/krita-android.yml` builds both Android architectures from the pinned source. The branch build uses a debug ID and the tag builds use `app.painter.krita.preview` for `bp-krita-vX.Y.Z-alpha.N` or `app.painter.krita` for `bp-krita-vX.Y.Z`. Use the same signing certificate for subsequent releases of each channel. Configure Google OAuth for each Android package and certificate before using Drive.
+
+The build produces artifacts for review. Publication requires a matching GitHub release with the two assets named `boundless-paint-krita-VERSION-ABI.apk`. Upload the corresponding modified source and license information with the release. Test a signed upgrade and a Drive round trip with the intended package first.
+
 ## Canvas timing
 
 On the Android 14 x86_64 emulator, run `python tools/krita/measure-canvas.py --serial emulator-5582 --label test --stroke 1120 890 1480 1020` with a disposable document and an editable layer. This draws three 1.2 s strokes and reads SurfaceFlinger presentation timestamps. It measures frame intervals, including the final redraw, rather than physical pen latency.
@@ -37,10 +43,10 @@ On Android 14 x86_64 the current debug build launched and opened a canvas. Anima
 
 The Android-only workspace is an early interface prototype with its own window-layout settings. It keeps Krita's menu and exposes a compact toolbar, brush size and opacity controls, a right-side Create/Edit tool panel, a color-managed Krita color selector, and an overlaid thumbnail layer panel. On Android 14 x86_64, tests covered drawing, the line tool, brush size and opacity changes, foreground and background colors, creating/selecting layers, hiding and restoring layers, rectangular selection, switching between documents, panel closure, and restoration of the compact layout after restart. A three-layer `.kra` with a hidden layer was saved and reopened with its visible colored stroke and visibility states intact. These controls use Krita's actual tools and resources. Advanced layer operations still open Krita's full layer docker, the Create/Edit panel contains only an initial subset of tools, and the requested tablet interface is not complete.
 
-Neither debug package is the final product. They use `org.krita.debug` and are not compatible with the Boundless Paint update channel. The requested UI redesign, Drive integration, real stylus behavior and tablet launch remain unverified. The other requested exclusions still need implementation or verification.
+Local debug builds use `org.krita.debug`. The Drive authorization prompt and cancellation were tested on the emulator. Live uploads, restore, signed upgrades and real stylus behavior need device and account testing. The compact panel still has a long-press issue on the emulator.
 
-The existing GitHub Actions workflows still build the previous experimental Boundless Paint Android app, not this Krita checkout. They must be replaced or extended, and signing and update compatibility addressed, before publishing a Krita-based release.
+The experimental app workflows use their own package and release names. The dedicated Krita workflow uses the separate package IDs and tags described above.
 
-Debug APKs and test captures are stored under `.tools/qa/krita/`; the Docker build volumes can be reused. No commits or releases have been created for this work.
+Debug APKs and test captures are stored under `.tools/qa/krita/`. The Docker build volumes can be reused.
 
 The current ARM64 debug APK was rebuilt and its signature verified; it has not been run on a physical tablet. The source patches were applied in sequence to a temporary index based on the pinned upstream commit, and the resulting tracked files were checked against the working source. Patch files use LF line endings, and source preparation disables automatic CRLF conversion so they also apply on Windows.

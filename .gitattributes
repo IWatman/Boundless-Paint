@@ -2,6 +2,7 @@
 gradlew text eol=lf
 *.bat text eol=crlf
 tools/krita/*.patch text eol=lf
+tools/krita/*.sh text eol=lf
 *.png binary
 # Generated brush presets stay LF (tools/gen_assets.py --check compares bytes on any platform).
 app/src/main/assets/brushes/presets/** text eol=lf
