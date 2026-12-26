@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..836a84e 100644
+index 5ae512c..8094f41 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -86,7 +86,7 @@ index 5ae512c..836a84e 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +632,519 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,527 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -112,7 +112,15 @@ index 5ae512c..836a84e 100644
 +    connect(home, &QAction::triggered, this, [this] { slotFileCloseAll(); });
 +    auto *space = new QWidget(top);
 +    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-+    top->addWidget(space);    auto *quickTools = makeBar(QStringLiteral("BoundlessQuickTools"), i18n("Quick tools"));
++    top->addWidget(space);
++    auto *drive = top->addAction(KisIconUtils::loadIcon("document-save"), i18n("Google Drive"));
++    connect(drive, &QAction::triggered, this, [this] {
++        const auto activity = QtAndroid::androidActivity();
++        const auto path = QAndroidJniObject::fromString(activeKisView() ? activeKisView()->document()->path() : QString());
++        QAndroidJniObject::callStaticMethod<void>("org/krita/android/DriveActivity", "open",
++            "(Landroid/app/Activity;Ljava/lang/String;)V", activity.object(), path.object());
++    });
++    auto *quickTools = makeBar(QStringLiteral("BoundlessQuickTools"), i18n("Quick tools"));
 +    auto *brush = quickTools->addAction(KisIconUtils::loadIcon("draw-freehand"), i18n("Brush"));
 +    connect(brush, &QAction::triggered, this, [this] {
 +        if (QAction *eraser = d->viewManager->actionCollection()->action("eraser_preset_action")) {
@@ -606,7 +614,7 @@ index 5ae512c..836a84e 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +2084,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2092,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);

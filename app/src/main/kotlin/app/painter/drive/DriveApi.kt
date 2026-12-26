@@ -77,7 +77,13 @@ interface DriveGateway {
  * exposes files this app created; the client still searches for its folders by name, so a renamed folder is
  * found as long as its id is cached in [DriveSettings].
  */
-class DriveApi(private val transport: DriveTransport = HttpUrlConnectionTransport()) : DriveGateway {
+class DriveApi(
+    private val transport: DriveTransport = HttpUrlConnectionTransport(),
+    private val archiveExtension: String = "pnt",
+) : DriveGateway {
+    init {
+        require(archiveExtension == "pnt" || archiveExtension == "kra")
+    }
 
     override fun about(accessToken: String): DriveAccount {
         val fields = encode("user(emailAddress,displayName)")
@@ -111,6 +117,9 @@ class DriveApi(private val transport: DriveTransport = HttpUrlConnectionTranspor
             val json = jsonObject(response, "list backups")
             for (element in json["files"]?.jsonArray.orEmpty()) {
                 val file = element.jsonObject
+                val fileName = file.string("name")
+                if (archiveExtension == "kra" && fileName?.endsWith(".kra") != true) continue
+                if (archiveExtension == "pnt" && fileName?.endsWith(".kra") == true) continue
                 val id = file.string("id") ?: continue
                 val properties = file["appProperties"]?.jsonObject
                 backups += DriveBackup(
@@ -135,7 +144,7 @@ class DriveApi(private val transport: DriveTransport = HttpUrlConnectionTranspor
         existingId: String?,
     ): DriveBackup {
         val metadata = buildJsonObject {
-            put("name", "boundless-paint-$projectId.pnt")
+            put("name", "boundless-paint-$projectId.$archiveExtension")
             putJsonObject("appProperties") {
                 put("projectId", projectId)
                 put("projectName", truncateUtf8(projectName, 120))

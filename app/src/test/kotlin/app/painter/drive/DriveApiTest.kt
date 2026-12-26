@@ -127,6 +127,27 @@ class DriveApiTest {
     }
 
     @Test
+    fun kraAndPntBackupsUseSeparateFormats() {
+        val response = DriveResponse(200, """{"files":[{"id":"one","name":"one.pnt"},{"id":"two","name":"two.kra"}]}""")
+        val transport = FakeTransport().apply {
+            responses += response
+            responses += response
+            responses += DriveResponse(200, """{"id":"two"}""")
+        }
+        val kra = DriveApi(transport, "kra")
+        assertEquals(listOf("two"), kra.listBackups("token", "folder").map { it.id })
+        assertEquals(listOf("one"), DriveApi(transport).listBackups("token", "folder").map { it.id })
+        val archive = File.createTempFile("drawing", ".kra")
+        try {
+            kra.uploadProject("token", "folder", "two", "Drawing", archive, "two")
+            val body = transport.requests.last().body as DriveBody.Multipart
+            assertTrue(body.metadataJson.contains("boundless-paint-two.kra"))
+        } finally {
+            archive.delete()
+        }
+    }
+
+    @Test
     fun listBackupsFollowsPagination() {
         val transport = FakeTransport().apply {
             responses += DriveResponse(

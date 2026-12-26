@@ -82,6 +82,37 @@ index 97d3b70..4581e45 100644
      VFX_Paint.kws
      Minimal.kws
      DESTINATION ${DATA_INSTALL_DIR}/krita/workspaces)
+diff --git a/libs/ui/KisDocument.cpp b/libs/ui/KisDocument.cpp
+index 54fc30e..2251c82 100644
+--- a/libs/ui/KisDocument.cpp
++++ b/libs/ui/KisDocument.cpp
+@@ -7,6 +7,10 @@
+ 
+ #include "KisMainWindow.h" // XXX: remove
+ #include <QMessageBox>
++#ifdef Q_OS_ANDROID
++#include <QtAndroid>
++#include <QAndroidJniObject>
++#endif
+ 
+ #include <KisMimeDatabase.h>
+ 
+@@ -1045,6 +1049,15 @@ void KisDocument::slotCompleteSavingDocument(const KritaUtils::ExportFileJob &jo
+ 
+         Q_EMIT completed();
+         Q_EMIT sigSavingFinished(job.filePath);
++#ifdef Q_OS_ANDROID
++        if (!(job.flags & KritaUtils::SaveIsExporting) && job.mimeType == nativeFormatMimeType() &&
++            warningMessage.isEmpty()) {
++            const auto activity = QtAndroid::androidActivity();
++            const auto path = QAndroidJniObject::fromString(job.filePath);
++            QAndroidJniObject::callStaticMethod<void>("org/krita/android/DriveActivity", "saved",
++                "(Landroid/app/Activity;Ljava/lang/String;)V", activity.object(), path.object());
++        }
++#endif
+ 
+         Q_EMIT statusBarMessage(i18n("Finished saving %1", fileName), successMessageTimeout);
+     }
 diff --git a/libs/ui/kis_action_manager.cpp b/libs/ui/kis_action_manager.cpp
 index 708a55c..e204225 100644
 --- a/libs/ui/kis_action_manager.cpp
@@ -185,11 +216,51 @@ index 3c89b4e..f7ad144 100644
  
      action = actionManager->createAction("toggle_layer_alpha_lock");
      connect(action, SIGNAL(triggered()), this, SLOT(toggleAlphaLock()));
+diff --git a/packaging/android/apk/AndroidManifest.xml b/packaging/android/apk/AndroidManifest.xml
+index ff50200..b7c5ed3 100644
+--- a/packaging/android/apk/AndroidManifest.xml
++++ b/packaging/android/apk/AndroidManifest.xml
+@@ -139,6 +139,7 @@
+         </activity>
+ 
+         <activity android:name="org.qtproject.qt5.android.bindings.QtActivity" />
++        <activity android:name="org.krita.android.DriveActivity" android:exported="false" />
+ 
+         <service android:name=".android.DocumentSaverService"
+             android:foregroundServiceType="shortService"
 diff --git a/packaging/android/apk/build.gradle b/packaging/android/apk/build.gradle
-index 42571f8..b6aa63e 100644
+index 42571f8..2c66061 100644
 --- a/packaging/android/apk/build.gradle
 +++ b/packaging/android/apk/build.gradle
-@@ -199,7 +199,7 @@ android {
+@@ -6,6 +6,7 @@ buildscript {
+ 
+     dependencies {
+         classpath 'com.android.tools.build:gradle:8.7.1'
++        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21'
+     }
+ }
+ 
+@@ -15,6 +16,7 @@ repositories {
+ }
+ 
+ apply plugin: 'com.android.application'
++apply plugin: 'org.jetbrains.kotlin.android'
+ 
+ dependencies {
+     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+@@ -135,6 +137,11 @@ def isPackagingAPK() {
+ }
+ 
+ android {
++    compileOptions {
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
++        coreLibraryDesugaringEnabled true
++    }
+     /**
+      * We store the application ID in both, `namespace` tag and in the
+      * `package` attribute in the manifest, because androiddeployqt from Qt 5.15.x
+@@ -199,7 +206,7 @@ android {
  
      defaultConfig {
          compileSdk androidCompileSdkVersion.toInteger()
@@ -198,6 +269,17 @@ index 42571f8..b6aa63e 100644
  
          targetSdkVersion 34
          minSdkVersion 24
+@@ -241,5 +248,10 @@ android {
+ dependencies {
+     implementation 'com.android.billingclient:billing:7.1.1'
+     implementation 'androidx.annotation:annotation:1.9.0'
++    implementation 'androidx.activity:activity:1.9.3'
++    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
++    implementation 'com.google.android.gms:play-services-auth:22.0.0'
++    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3'
++    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+     implementation files("libs/SDL2Android.jar")
+ }
 diff --git a/plugins/dockers/CMakeLists.txt b/plugins/dockers/CMakeLists.txt
 index 450998b..067b934 100644
 --- a/plugins/dockers/CMakeLists.txt

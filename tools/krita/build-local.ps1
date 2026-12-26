@@ -19,6 +19,9 @@ cd /build/krita
 cp /source/libs/ui/KisMainWindow.cpp /source/libs/ui/BoundlessLayerPanel.h libs/ui/
 cp /source/libs/ui/kis_action_manager.cpp /source/libs/ui/kis_filter_manager.cc /source/libs/ui/kis_filters_model.cc libs/ui/
 cp /source/plugins/tools/basictools/default_tools.cc plugins/tools/basictools/
+cp /source/libs/ui/KisDocument.cpp libs/ui/
+cp /source/packaging/android/apk/{build.gradle,AndroidManifest.xml} packaging/android/apk/
+cp -r /source/packaging/android/apk/src/{app,org} packaging/android/apk/src/
 cmake --build _build --parallel 6 --target install
 export CI_COMMIT_SHORT_SHA=ac6cae86
 python3 -u build-tools/ci-scripts/build-android-package.py

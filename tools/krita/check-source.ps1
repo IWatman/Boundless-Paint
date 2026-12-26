@@ -19,10 +19,18 @@ try {
     git -C $Source diff --exit-code --name-only
     if ($LASTEXITCODE) { throw 'Source differs from the patches.' }
     $extra = git -C $Source ls-files --others --exclude-standard
-    if ($LASTEXITCODE -or $extra -ne 'libs/ui/BoundlessLayerPanel.h' -or @($extra).Count -ne 1) { throw "Untracked files: $extra" }
-    $header = Get-FileHash (Join-Path $PSScriptRoot 'BoundlessLayerPanel.h')
-    if ($header.Hash -ne (Get-FileHash (Join-Path $Source 'libs/ui/BoundlessLayerPanel.h')).Hash) {
-        throw 'Layer panel differs from the tracked header.'
+    if ($LASTEXITCODE) { throw 'Cannot enumerate files.' }
+    $files = @{ 'libs/ui/BoundlessLayerPanel.h' = 'BoundlessLayerPanel.h' }
+    foreach ($name in 'DriveApi.kt','DriveModels.kt','DriveSettings.kt','DriveAuthController.kt') {
+        $files["packaging/android/apk/src/app/painter/drive/$name"] = "../../app/src/main/kotlin/app/painter/drive/$name"
+    }
+    foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot 'android') -Filter '*.kt') {
+        $files["packaging/android/apk/src/org/krita/android/$($file.Name)"] = "android/$($file.Name)"
+    }
+    if (Compare-Object @($extra) @($files.Keys)) { throw "Unexpected source list: $extra" }
+    foreach ($name in $files.Keys) {
+        $tracked = Get-FileHash (Join-Path $PSScriptRoot $files[$name])
+        if ($tracked.Hash -ne (Get-FileHash (Join-Path $Source $name)).Hash) { throw "Mismatch: $name" }
     }
     Write-Output "Verified $revision and both patches."
 } finally {

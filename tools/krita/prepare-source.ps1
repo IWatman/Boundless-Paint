@@ -23,4 +23,5 @@ foreach ($name in $patches) {
     if ($LASTEXITCODE -ne 0) { throw "Applying the Krita patch failed: $name" }
 }
 Copy-Item (Join-Path $PSScriptRoot 'BoundlessLayerPanel.h') (Join-Path $target 'libs/ui')
+& (Join-Path $PSScriptRoot 'sync-android.ps1') -Source $target
 Write-Output "Prepared Krita $revision in $target"
