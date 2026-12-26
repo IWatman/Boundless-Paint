@@ -17,6 +17,8 @@ source /build/env
 export KDECI_ANDROID_ABI="$BP_ABI" KDECI_WORKDIR_PATH=/build KDECI_SHARED_INSTALL_PATH=/build/_install
 cd /build/krita
 cp /source/libs/ui/KisMainWindow.cpp /source/libs/ui/BoundlessLayerPanel.h libs/ui/
+cp /source/libs/ui/kis_action_manager.cpp /source/libs/ui/kis_filter_manager.cc /source/libs/ui/kis_filters_model.cc libs/ui/
+cp /source/plugins/tools/basictools/default_tools.cc plugins/tools/basictools/
 cmake --build _build --parallel 6 --target install
 export CI_COMMIT_SHORT_SHA=ac6cae86
 python3 -u build-tools/ci-scripts/build-android-package.py

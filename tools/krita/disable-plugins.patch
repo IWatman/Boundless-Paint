@@ -82,6 +82,87 @@ index 97d3b70..4581e45 100644
      VFX_Paint.kws
      Minimal.kws
      DESTINATION ${DATA_INSTALL_DIR}/krita/workspaces)
+diff --git a/libs/ui/kis_action_manager.cpp b/libs/ui/kis_action_manager.cpp
+index 708a55c..e204225 100644
+--- a/libs/ui/kis_action_manager.cpp
++++ b/libs/ui/kis_action_manager.cpp
+@@ -28,6 +28,21 @@
+ #include <QDomDocument>
+ #include <QDomElement>
+ 
++#ifdef Q_OS_ANDROID
++static bool excludedTabletCommand(const QString &name)
++{
++    static const QSet<QString> excluded = {
++        "file_import_animation", "file_import_video_animation", "render_animation",
++        "render_animation_again", "pin_to_timeline", "toggle_onion_skin",
++        "clear_animation_cache", "view_ruler", "ruler_pixel_multiple2", "rulers_track_mouse",
++        "add_new_shape_layer", "save_vector_node_to_svg", "convert_to_vector_selection",
++        "convert_shapes_to_vector_selection", "convert_selection_to_shape", "stroke_shapes",
++        "paste_shape_style", "toggle_layer_inherit_alpha", "create_quick_clipping_group"
++    };
++    return excluded.contains(name) || name.contains(QStringLiteral("keyframe"));
++}
++#endif
++
+ class Q_DECL_HIDDEN KisActionManager::Private {
+ 
+ public:
+@@ -131,6 +146,13 @@ void KisActionManager::addAction(const QString& name, KisAction* action)
+ 
+     d->actions.append(action);
+     action->setActionManager(this);
++#ifdef Q_OS_ANDROID
++    if (excludedTabletCommand(name)) {
++        action->setVisible(false);
++        action->setEnabled(false);
++        action->setShortcuts({});
++    }
++#endif
+ }
+ 
+ void KisActionManager::takeAction(KisAction* action)
+@@ -326,6 +348,9 @@ void KisActionManager::updateGUI()
+                 }
+             }
+ 
++#ifdef Q_OS_ANDROID
++            if (excludedTabletCommand(action->objectName())) enable = false;
++#endif
+             action->setActionEnabled(enable);
+         }
+     }
+diff --git a/libs/ui/kis_filter_manager.cc b/libs/ui/kis_filter_manager.cc
+index 65c6716..9c11c00 100644
+--- a/libs/ui/kis_filter_manager.cc
++++ b/libs/ui/kis_filter_manager.cc
+@@ -129,6 +129,10 @@ void KisFilterManager::insertFilter(const QString & filterName)
+     }
+ 
+     KoID category = filter->menuCategory();
++#ifdef Q_OS_ANDROID
++    if (category.id() == "artistic_filters" || category.id() == "map_filters" ||
++        category.id() == "emboss_filters") return;
++#endif
+     KActionMenu* actionMenu = d->filterActionMenus[ category.id()];
+     if (!actionMenu) {
+         actionMenu = new KActionMenu(category.name(), this);
+diff --git a/libs/ui/kis_filters_model.cc b/libs/ui/kis_filters_model.cc
+index 503644e..546c791 100644
+--- a/libs/ui/kis_filters_model.cc
++++ b/libs/ui/kis_filters_model.cc
+@@ -64,6 +64,11 @@ KisFiltersModel::KisFiltersModel(bool showAll, KisPaintDeviceSP thumb)
+ 
+     Q_FOREACH (const QString &filterName, keys) {
+         KisFilterSP filter = KisFilterRegistry::instance()->get(filterName);
++#ifdef Q_OS_ANDROID
++        const auto category = filter->menuCategory().id();
++        if (category == "artistic_filters" || category == "map_filters" ||
++            category == "emboss_filters") continue;
++#endif
+         if (!showAll && !filter->supportsAdjustmentLayers()) {
+             continue;
+         }
 diff --git a/libs/ui/kis_node_manager.cpp b/libs/ui/kis_node_manager.cpp
 index 3c89b4e..f7ad144 100644
 --- a/libs/ui/kis_node_manager.cpp
@@ -240,7 +321,7 @@ index 7ce9684..fe366a7 100644
  kis_add_library(kritadefaulttools_static STATIC ${kritadefaulttools_static_SRCS})
  
 diff --git a/plugins/tools/basictools/default_tools.cc b/plugins/tools/basictools/default_tools.cc
-index ac374df..7558518 100644
+index ac374df..9119e10 100644
 --- a/plugins/tools/basictools/default_tools.cc
 +++ b/plugins/tools/basictools/default_tools.cc
 @@ -18,7 +18,6 @@
@@ -251,8 +332,13 @@ index ac374df..7558518 100644
  #include "kis_tool_freehand.h"
  #include "kis_tool_gradient.h"
  #include "kis_tool_rectangle.h"
-@@ -47,7 +46,6 @@ DefaultTools::DefaultTools(QObject *parent, const QVariantList &)
+@@ -44,10 +43,11 @@ DefaultTools::DefaultTools(QObject *parent, const QVariantList &)
+     KoToolRegistry::instance()->add(new KisToolLineFactory());
+     KoToolRegistry::instance()->add(new KisToolEllipseFactory());
+     KoToolRegistry::instance()->add(new KisToolRectangleFactory());
++#ifndef Q_OS_ANDROID
      KoToolRegistry::instance()->add(new KisToolMeasureFactory());
++#endif
      KoToolRegistry::instance()->add(new KisToolPathFactory());
      KoToolRegistry::instance()->add(new KisToolMoveFactory());
 -    KoToolRegistry::instance()->add(new KisToolMultiBrushFactory());

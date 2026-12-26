@@ -4,7 +4,7 @@ The Android layer panel now has its own properties dialog. Tap the ellipsis for 
 
 For incremental UI builds with the existing Docker volumes, run `./tools/krita/build-local.ps1 -Abi x86_64` or `./tools/krita/build-local.ps1 -Abi arm64-v8a`. This script assumes the volumes were configured with the plugin patch already applied.
 
-Run `./tools/krita/check-source.ps1` from the project root to verify the local source against both patches. Run `python tools/krita/check-document.py saved.kra --reference before.kra` to check archive integrity, ordered layer properties and the exact merged PNG after a round trip. Omit the reference to inspect a single document.
+Run `./tools/krita/check-source.ps1` from the project root to verify the local source against both patches. Run `python tools/krita/check-document.py saved.kra --reference before.kra` to check archive integrity, ordered layer properties, keyframe times and offsets and the merged image after a round trip. If PNG bytes differ, the tool uses Pillow to compare decoded pixels. A tolerance of one RGB step is available with `--pixel-tolerance 1`. Omit the reference to inspect a single document.
 
 Baseline on Android 14 x86_64, 2560 × 1600, 26 December 2026. APK size 174,280,661 bytes, foreground process PSS 331,277 KiB with two documents open. The 12 frames reported by gfxinfo are insufficient for brush latency measurements. The three-layer fixture is stored locally in `.tools/qa/krita/codex-layers-20261226.kra`. Upstream group and vector fixtures include `GamutMaskTemplate.kra` and `web_design.kra`.
 

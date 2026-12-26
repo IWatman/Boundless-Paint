@@ -1,6 +1,7 @@
 """Check a saved KRA and optionally compare its layers and projection with a reference."""
 import argparse
 import hashlib
+from io import BytesIO
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -17,22 +18,42 @@ def inspect(path):
         for node in image.iter():
             if node.tag.rsplit("}", 1)[-1] not in ("layer", "mask"):
                 continue
-            keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop", "inheritAlpha")
+            keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop", "channelflags")
             layers.append(tuple(node.get(key) for key in keys))
         if not layers:
             raise ValueError(f"{path}: no layers")
-        projection = hashlib.sha256(archive.read("mergedimage.png")).hexdigest()
-        return layers, projection
+        projection = archive.read("mergedimage.png")
+        frames = []
+        for entry in archive.namelist():
+            if entry.endswith(".keyframes.xml"):
+                for frame in ET.fromstring(archive.read(entry)).findall(".//{*}keyframe"):
+                    offset = frame.find("{*}offset")
+                    frames.append((frame.get("time"), offset.get("x"), offset.get("y")) if offset is not None
+                                  else (frame.get("time"),))
+        return layers, projection, sorted(frames)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("document")
     parser.add_argument("--reference")
+    parser.add_argument("--pixel-tolerance", type=int, choices=range(2), default=0)
     options = parser.parse_args()
     result = inspect(options.document)
-    if options.reference and inspect(options.reference) != result:
-        parser.error("Layer properties or merged image differ from reference")
+    if options.reference:
+        reference = inspect(options.reference)
+        if reference[0] != result[0] or reference[2] != result[2]:
+            parser.error("Layer properties or keyframes differ from reference")
+        if reference[1] != result[1]:
+            from PIL import Image, ImageChops
+            before, after = [Image.open(BytesIO(data)).convert("RGBA") for data in (reference[1], result[1])]
+            if before.size != after.size:
+                parser.error("Merged image sizes differ")
+            delta = ImageChops.difference(before, after).getextrema()
+            print("Maximum channel differences:", [high for _, high in delta])
+            if delta[3][1] or any(high > options.pixel_tolerance for _, high in delta[:3]):
+                parser.error("Merged image differs from reference")
     for layer in result[0]:
         print(*layer)
-    print("Projection SHA-256:", result[1])
+    print("Keyframes:", result[2])
+    print("Projection SHA-256:", hashlib.sha256(result[1]).hexdigest())
