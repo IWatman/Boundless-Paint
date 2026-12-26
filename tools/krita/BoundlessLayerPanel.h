@@ -21,6 +21,7 @@ class BoundlessLayerDelegate : public QStyledItemDelegate
 {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    static constexpr int thumbnailSize = 80;
 
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
     {
@@ -52,7 +53,7 @@ public:
                 }
             }
         }
-        const QImage thumbnail = index.data(int(KisNodeModel::BeginThumbnailRole) + 128).value<QImage>();
+        const QImage thumbnail = index.data(int(KisNodeModel::BeginThumbnailRole) + thumbnailSize).value<QImage>();
         if (!thumbnail.isNull()) {
             const QSize fitted = thumbnail.size().scaled(tile.size(), Qt::KeepAspectRatio);
             const QRect target(QPoint(tile.center().x() - fitted.width() / 2,

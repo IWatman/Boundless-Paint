@@ -1,5 +1,22 @@
 # Krita Android build notes
 
+## Canvas timing
+
+On the Android 14 x86_64 emulator, run `python tools/krita/measure-canvas.py --serial emulator-5582 --label test --stroke 1120 890 1480 1020` with a disposable document and an editable layer. This draws three 1.2 s strokes and reads SurfaceFlinger presentation timestamps. It measures frame intervals, including the final redraw, rather than physical pen latency.
+
+On 27 December 2026 the 2480 × 3508 test document used Basic-5 Size Opacity on a 50% layer. The compact panel now requests the same 80-pixel thumbnail size as the background cache. Before the change three documents were open. After the change a single restored copy was open. Memory and maximum intervals are sensitive to these conditions.
+
+| Brush | Panel | Cache | Intervals | Median ms | P95 ms | Max ms |
+|---|---|---|---:|---:|---:|---:|
+| 625 px | Open | Before | 203 | 16.60 | 18.50 | 215.97 |
+| 625 px | Closed | Before | 213 | 16.63 | 18.04 | 66.41 |
+| 625 px | Open | After | 212 | 16.73 | 18.45 | 67.38 |
+| 625 px | Closed | After | 211 | 16.60 | 18.53 | 67.01 |
+| 164 px | Open | After | 212 | 16.64 | 18.80 | 63.83 |
+| 164 px | Closed | After | 212 | 16.60 | 18.94 | 65.87 |
+
+Physical stylus buttons, pressure, tilt, palm rejection and the full brush matrix require further device testing.
+
 The Android layer panel now has its own properties dialog. Tap the ellipsis for layer commands. On the x86_64 emulator the eye toggled another layer without changing the active layer. Moving, duplicating, deleting and undoing deletion worked. A group with a transparency mask and two layers at 50% opacity survived a save and reopen with identical canvas pixels. A touch sequence with a short pause before moving placed a layer inside a group. A stationary long press still produced the Android selection handle on this emulator. Use the ellipsis for reliable access.
 
 For incremental UI builds with the existing Docker volumes, run `./tools/krita/build-local.ps1 -Abi x86_64` or `./tools/krita/build-local.ps1 -Abi arm64-v8a`. This script assumes the volumes were configured with the plugin patch already applied.

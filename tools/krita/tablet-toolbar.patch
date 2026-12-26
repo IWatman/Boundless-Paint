@@ -1,5 +1,5 @@
 diff --git a/libs/ui/KisMainWindow.cpp b/libs/ui/KisMainWindow.cpp
-index 5ae512c..db8c7e3 100644
+index 5ae512c..836a84e 100644
 --- a/libs/ui/KisMainWindow.cpp
 +++ b/libs/ui/KisMainWindow.cpp
 @@ -20,6 +20,9 @@
@@ -86,7 +86,7 @@ index 5ae512c..db8c7e3 100644
  
      setStandardToolBarMenuEnabled(true);
      setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-@@ -603,6 +632,514 @@ KisMainWindow::KisMainWindow(QUuid uuid)
+@@ -603,6 +632,519 @@ KisMainWindow::KisMainWindow(QUuid uuid)
      d->viewManager->updateGUI();
      d->viewManager->updateIcons();
  
@@ -396,6 +396,11 @@ index 5ae512c..db8c7e3 100644
 +            auto *tree = new BoundlessLayerTree(panel);
 +            tree->setObjectName(QStringLiteral("BoundlessLayerTree"));
 +            tree->setModel(source->model());
++            if (auto *proxy = qobject_cast<KisNodeFilterProxyModel *>(source->model())) {
++                if (auto *model = qobject_cast<KisNodeModel *>(proxy->sourceModel())) {
++                    model->setPreferredThumnalSize(BoundlessLayerDelegate::thumbnailSize);
++                }
++            }
 +            tree->setSelectionModel(source->selectionModel());
 +            tree->setItemDelegate(new BoundlessLayerDelegate(tree));
 +            tree->setHeaderHidden(true);
@@ -601,7 +606,7 @@ index 5ae512c..db8c7e3 100644
      QTimer::singleShot(1000, this, SLOT(checkSanity()));
  
      {
-@@ -1542,6 +2079,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
+@@ -1542,6 +2084,12 @@ void KisMainWindow::resizeEvent(QResizeEvent * e)
  {
      d->windowSizeDirty = true;
      KXmlGuiWindow::resizeEvent(e);
