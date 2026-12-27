@@ -2,6 +2,8 @@
 
 ## GitHub builds
 
+The KDE registry returned HTTP 403 while Docker requested an anonymous token for the pinned SDK image on both ARM64 attempts of run 52114785660. The workflow now fetches that image separately with bounded retries. The first public alpha uses the previously verified local Docker volumes, with release-mode Android packages signed using the project release key. The preview package is `app.painter.krita.preview`. The update icon on the top toolbar checks GitHub when a saved document is open. Debug packages use separate IDs and keys.
+
 The workflow `.github/workflows/krita-android.yml` builds both Android architectures from the pinned source. The branch build uses a debug ID and the tag builds use `app.painter.krita.preview` for `bp-krita-vX.Y.Z-alpha.N` or `app.painter.krita` for `bp-krita-vX.Y.Z`. Use the same signing certificate for subsequent releases of each channel. Configure Google OAuth for each Android package and certificate before using Drive.
 
 The build produces artifacts for review. Publication requires a matching GitHub release with the two assets named `boundless-paint-krita-VERSION-ABI.apk`. Upload the corresponding modified source and license information with the release. Test a signed upgrade and a Drive round trip with the intended package first.
