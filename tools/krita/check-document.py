@@ -14,12 +14,21 @@ def inspect(path):
         image = ET.fromstring(archive.read("maindoc.xml")).find("{*}IMAGE")
         if image is None:
             raise ValueError(f"{path}: missing image")
+        # A flat list cannot tell whether a layer moved out of a group or a mask changed parents.
+        keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop",
+                "channelflags", "channellockflags", "passthrough", "x", "y")
         layers = []
-        for node in image.iter():
-            if node.tag.rsplit("}", 1)[-1] not in ("layer", "mask"):
-                continue
-            keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop", "channelflags")
-            layers.append(tuple(node.get(key) for key in keys))
+
+        def visit(parent, depth):
+            for node in parent:
+                tag = node.tag.rsplit("}", 1)[-1]
+                if tag in ("layers", "masks"):
+                    visit(node, depth)
+                elif tag in ("layer", "mask"):
+                    layers.append((depth, *(node.get(key) for key in keys)))
+                    visit(node, depth + 1)
+
+        visit(image, 0)
         if not layers:
             raise ValueError(f"{path}: no layers")
         projection = archive.read("mergedimage.png")

@@ -1,9 +1,21 @@
-* text=auto
-gradlew text eol=lf
+# Windows batch files must be in CRLF to not make cmd.exe freak out
+*.cmd text eol=crlf
 *.bat text eol=crlf
-tools/krita/*.patch text eol=lf
-tools/krita/*.sh text eol=lf
+
+# Make sure Windows .lnk shortcuts are binary
+*.lnk binary
+
+# Patch files must be checked out in CRLF on Windows for patch to work
+*.patch text=auto
+*.diff text=auto
+
+
+# Source archives and Linux/Android build tools use LF.
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
+packaging/android/apk/gradlew text eol=lf
 *.png binary
-# Generated brush presets stay LF (tools/gen_assets.py --check compares bytes on any platform).
-app/src/main/assets/brushes/presets/** text eol=lf
-*.jar binary
+*.jpg binary
+*.bundle binary

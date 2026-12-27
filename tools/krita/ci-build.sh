@@ -36,7 +36,7 @@ fi
 git clone --depth 1 --branch 3.4.0 https://gitlab.com/libeigen/eigen.git eigen
 cmake -S eigen -B eigen-build -G Ninja -DCMAKE_INSTALL_PREFIX=/build/eigen-3.4-install -DBUILD_TESTING=OFF
 cmake --install eigen-build
-cp -a /source/. /build/krita
+tar -xf /source.tar -C /build/krita
 cd krita
 chmod +x packaging/android/apk/gradlew
 sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx4g/' packaging/android/apk/gradle.properties
@@ -46,6 +46,10 @@ cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DH
     -DEigen3_DIR=/build/eigen-3.4-install/share/eigen3/cmake
 cmake --build _build --parallel 3 --target install
 python3 build-tools/ci-scripts/build-android-package.py --package-type "${BP_PACKAGE_TYPE:-debug}"
+(
+    cd _build/krita_build_apk
+    ANDROID_ABI="$abi" KRITA_INSTALL_PREFIX=/build/_install ./gradlew --max-workers=1 -Dorg.gradle.jvmargs=-Xmx4g testDebugUnitTest
+)
 mapfile -t apks < <(find _packaging -maxdepth 1 -name '*.apk')
 [[ ${#apks[@]} == 1 ]]
 cp "${apks[0]}" "/out/boundless-paint-krita-$BP_VERSION-$abi.apk"
