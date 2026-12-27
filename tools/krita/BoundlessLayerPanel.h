@@ -7,6 +7,7 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QDragEnterEvent>
+#include <QContextMenuEvent>
 #include <QPushButton>
 #include <KoCompositeOpRegistry.h>
 #include <KoCompositeOp.h>
@@ -98,13 +99,27 @@ public:
         setDropIndicatorShown(true);
         setAutoScroll(true);
         setEditTriggers(QAbstractItemView::NoEditTriggers);
+        setAttribute(Qt::WA_InputMethodEnabled, false);
+        viewport()->setAttribute(Qt::WA_InputMethodEnabled, false);
         viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
         hold.setSingleShot(true);
-        hold.setInterval(550);
-        connect(&hold, &QTimer::timeout, this, [this] { held = true; });
+        hold.setInterval(420);
+        connect(&hold, &QTimer::timeout, this, [this] {
+            if (pressedIndex.isValid() && !scrolling && !dragging) openOptions(pressedIndex);
+        });
     }
 
 protected:
+    void contextMenuEvent(QContextMenuEvent *event) override
+    {
+        const auto index = indexAt(event->pos());
+        if (index.isValid() && !scrolling && !dragging && !eyePressed) {
+            hold.stop();
+            openOptions(index);
+        }
+        event->accept();
+    }
+
     bool viewportEvent(QEvent *event) override
     {
         const auto type = event->type();
@@ -127,7 +142,6 @@ protected:
             initialScroll = verticalScrollBar()->value();
             scrolling = false;
             dragging = false;
-            held = false;
             const auto tile = visualRect(index).adjusted(4, 4, -4, -4);
             eyePressed = QRect(tile.right() - 31, tile.top(), 32, 30).contains(pos);
             if (index.isValid() && !eyePressed) {
@@ -137,7 +151,7 @@ protected:
         } else if (type == QEvent::TouchUpdate) {
             if ((pos - pressPosition).manhattanLength() > QApplication::startDragDistance()) {
                 if (!dragging && !scrolling) {
-                    dragging = held || (hold.isActive() && hold.remainingTime() < 310);
+                    dragging = hold.isActive() && hold.remainingTime() < 180;
                     scrolling = !dragging;
                     hold.stop();
                 }
@@ -156,8 +170,6 @@ protected:
                 }
             } else if (eyePressed && !scrolling && index == pressedIndex && index.isValid()) {
                 toggleVisibility(index);
-            } else if (held && !scrolling && !dragging && index.isValid() && index == pressedIndex) {
-                openOptions(index);
             }
             pressedIndex = QPersistentModelIndex();
         }
@@ -184,7 +196,9 @@ protected:
     {
         const QModelIndex index = indexAt(event->pos());
         pressPosition = event->pos();
-        held = false;
+        scrolling = false;
+        dragging = false;
+        eyePressed = false;
         pendingVisibility = QPersistentModelIndex();
         const QRect tile = visualRect(index).adjusted(4, 4, -4, -4);
         const QRect eye(tile.right() - 31, tile.top(), 32, 30);
@@ -205,9 +219,6 @@ protected:
         hold.stop();
         if (!pendingVisibility.isValid()) {
             QTreeView::mouseReleaseEvent(event);
-            if (held && pressedIndex.isValid() && pressedIndex == indexAt(event->pos())) {
-                openOptions(pressedIndex);
-            }
             return;
         }
         const QModelIndex index = pendingVisibility;
@@ -220,8 +231,14 @@ private:
     void openOptions(const QModelIndex &index)
     {
         const QPersistentModelIndex target(index);
+        if (optionsPending) return;
+        optionsPending = true;
         QTimer::singleShot(0, this, [this, target] {
-            if (target.isValid()) emit doubleClicked(target);
+            if (target.isValid() && isVisible()) {
+                setCurrentIndex(target);
+                emit doubleClicked(target);
+            }
+            optionsPending = false;
         });
     }
 
@@ -238,7 +255,7 @@ private:
     }
 
     QTimer hold;
-    bool held = false;
+    bool optionsPending = false;
     bool eyePressed = false;
     bool dragging = false;
     int initialScroll = 0;

@@ -6,6 +6,8 @@ The workflow `.github/workflows/krita-android.yml` builds both Android architect
 
 The build produces artifacts for review. Publication requires a matching GitHub release with the two assets named `boundless-paint-krita-VERSION-ABI.apk`. Upload the corresponding modified source and license information with the release. Test a signed upgrade and a Drive round trip with the intended package first.
 
+The [first successful GitHub build](https://github.com/IWatman/Boundless-Paint/actions/runs/52020604293) used commit `fdba237`, version `0.11.0-alpha.1`, code `1100001` and package `app.painter.krita.preview.debug`. Both downloads passed ZIP integrity and signature checks. Each runner generated a different debug certificate. The x86_64 APK opened a 4096 × 4096 document, added a fourth layer, drew a stroke, undid and redid it, then saved and reopened the copy. The canvas pixels matched. The ARM64 APK still needs a tablet launch.
+
 ## Canvas timing
 
 On the Android 14 x86_64 emulator, run `python tools/krita/measure-canvas.py --serial emulator-5582 --label test --stroke 1120 890 1480 1020` with a disposable document and an editable layer. This draws three 1.2 s strokes and reads SurfaceFlinger presentation timestamps. It measures frame intervals, including the final redraw, rather than physical pen latency.
@@ -21,9 +23,13 @@ On 27 December 2026 the 2480 × 3508 test document used Basic-5 Size Opacity on 
 | 164 px | Open | After | 212 | 16.64 | 18.80 | 63.83 |
 | 164 px | Closed | After | 212 | 16.60 | 18.94 | 65.87 |
 
+On a 4096 × 4096 canvas with the panel open, the ordinary brush at 610 px produced a median of 16.59 ms and a P95 of 18.55 ms. The wet brush at 595 px produced 29.78 ms and 35.92 ms. The textured brush at 573 px produced 34.15 ms and 67.43 ms. These are short emulator runs with different presets and brush sizes.
+
 Physical stylus buttons, pressure, tilt, palm rejection and the full brush matrix require further device testing.
 
-The Android layer panel now has its own properties dialog. Tap the ellipsis for layer commands. On the x86_64 emulator the eye toggled another layer without changing the active layer. Moving, duplicating, deleting and undoing deletion worked. A group with a transparency mask and two layers at 50% opacity survived a save and reopen with identical canvas pixels. A touch sequence with a short pause before moving placed a layer inside a group. A stationary long press still produced the Android selection handle on this emulator. Use the ellipsis for reliable access.
+The Android layer panel has its own properties dialog. Tap the ellipsis or hold a thumbnail to open layer commands. On the x86_64 emulator the eye toggled another layer without changing the active layer. Moving, duplicating, deleting and undoing deletion worked. A group with a transparency mask and two layers at 50% opacity survived a save and reopen with identical canvas pixels. A touch sequence with a short pause before moving placed a layer inside a group. The updated gesture handling opened the correct properties for both active and inactive layers on a stationary long press.
+
+The local upgrade test used two release builds of the separate `app.painter.krita.qa` package, signed with the same test key. ADB upgraded `0.11.0-alpha.1` to `0.11.0-alpha.2` in place. The recent document, selected pencil, disabled Drive auto-sync preference and canvas pixels were preserved. A subsequent 80-stroke run on a new layer completed without AndroidRuntime errors. This verifies Android package replacement. The in-app download and installation require a published update for a supported channel.
 
 For incremental UI builds with the existing Docker volumes, run `./tools/krita/build-local.ps1 -Abi x86_64` or `./tools/krita/build-local.ps1 -Abi arm64-v8a`. This script assumes the volumes were configured with the plugin patch already applied.
 
@@ -43,7 +49,7 @@ On Android 14 x86_64 the current debug build launched and opened a canvas. Anima
 
 The Android-only workspace is an early interface prototype with its own window-layout settings. It keeps Krita's menu and exposes a compact toolbar, brush size and opacity controls, a right-side Create/Edit tool panel, a color-managed Krita color selector, and an overlaid thumbnail layer panel. On Android 14 x86_64, tests covered drawing, the line tool, brush size and opacity changes, foreground and background colors, creating/selecting layers, hiding and restoring layers, rectangular selection, switching between documents, panel closure, and restoration of the compact layout after restart. A three-layer `.kra` with a hidden layer was saved and reopened with its visible colored stroke and visibility states intact. These controls use Krita's actual tools and resources. Advanced layer operations still open Krita's full layer docker, the Create/Edit panel contains only an initial subset of tools, and the requested tablet interface is not complete.
 
-Local debug builds use `org.krita.debug`. The Drive authorization prompt and cancellation were tested on the emulator. Live uploads, restore, signed upgrades and real stylus behavior need device and account testing. The compact panel still has a long-press issue on the emulator.
+Local debug builds use `org.krita.debug`. The Drive authorization prompt and cancellation were tested on the emulator. Live uploads, restore, in-app upgrades and real stylus behavior need device and account testing.
 
 The experimental app workflows use their own package and release names. The dedicated Krita workflow uses the separate package IDs and tags described above.
 
