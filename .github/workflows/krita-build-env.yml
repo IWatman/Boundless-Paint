@@ -71,7 +71,6 @@ jobs:
             "$base" bash /prepare.sh "$ABI"
           docker commit \
             --change "LABEL org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --change "LABEL org.opencontainers.image.description=Krita Android $ABI build dependencies" \
             --change "LABEL org.opencontainers.image.revision=$ENV_SCRIPT_SHA" \
             krita-environment "$ENV_IMAGE"
           docker push "$ENV_IMAGE"
