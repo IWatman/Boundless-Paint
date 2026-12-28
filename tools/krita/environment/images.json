@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "environments": {
+    "arm64-v8a": {
+      "abi": "arm64-v8a",
+      "image": "ghcr.io/iwatman/boundless-paint/krita-build-arm64-v8a@sha256:0eb41ca0843f52a19aa3582227cd481ad25023c1d4960f3dcd937dcaf1160202",
+      "prepareScriptSha256": "156e540ae806d1ae7e2494f382c381fbf01ade76f315e78e2bdb1e8083ffca9b",
+      "upstreamImage": "invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2"
+    },
+    "x86_64": {
+      "abi": "x86_64",
+      "image": "ghcr.io/iwatman/boundless-paint/krita-build-x86_64@sha256:e297fde08798a5c27f551f728b9a97287fdcafc23dbfaa78ba5f895464c607de",
+      "prepareScriptSha256": "156e540ae806d1ae7e2494f382c381fbf01ade76f315e78e2bdb1e8083ffca9b",
+      "upstreamImage": "invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2"
+    }
+  }
+}

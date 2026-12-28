@@ -7,14 +7,17 @@ on:
     tags: ['bp-krita-v*']
     paths-ignore:
       - '.github/workflows/krita-build-env.yml'
-      - 'tools/krita/environment/**'
+      - 'tools/krita/environment/prepare.sh'
+      - '**/*.md'
+      - 'docs/**'
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -46,21 +49,28 @@ jobs:
         run: |
           ./tools/krita/check-source.ps1
           python tools/krita/test_check_document.py
+          python tools/krita/environment/test_check.py
+          python tools/krita/environment/check.py --abi "${{ matrix.abi }}"
           git archive --format=tar --output="$env:RUNNER_TEMP/krita-source.tar" HEAD
-      - name: Fetch pinned KDE build image
+      - name: Fetch pinned build environment from GHCR
         shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          image=invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2
+          image=$(python3 tools/krita/environment/check.py --abi "${{ matrix.abi }}")
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for delay in 10 30 60 0; do
             if docker pull "$image"; then
-              echo "KDE_BUILD_IMAGE=$image" >> "$GITHUB_ENV"
+              echo "KRITA_BUILD_IMAGE=$image" >> "$GITHUB_ENV"
+              docker logout ghcr.io
               exit 0
             fi
             if [[ "$delay" == 0 ]]; then break; fi
             sleep "$delay"
           done
-          echo "::error::Failed to fetch the pinned KDE image before Android compilation"
+          docker logout ghcr.io
+          echo "::error::Failed to fetch the pinned build environment from GHCR"
           exit 1
       - name: Build Android APK
         shell: bash
@@ -70,7 +80,7 @@ jobs:
           docker run --pull=never --rm --user 0:0 -e HOME=/root -v "$RUNNER_TEMP/krita-source.tar:/source.tar:ro" -v "$RUNNER_TEMP/out:/out" \
             -v "$PWD/tools/krita/ci-build.sh:/ci-build.sh:ro" \
             -e BP_VERSION -e BP_VERSION_CODE -e BP_APPLICATION_ID -e BP_PACKAGE_TYPE \
-            "$KDE_BUILD_IMAGE" \
+            "$KRITA_BUILD_IMAGE" \
             bash /ci-build.sh "${{ matrix.abi }}"
       - name: Sign release and verify package
         shell: bash
