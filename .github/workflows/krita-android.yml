@@ -5,6 +5,9 @@ on:
   push:
     branches: [krita-engine]
     tags: ['bp-krita-v*']
+    paths-ignore:
+      - '.github/workflows/krita-build-env.yml'
+      - 'tools/krita/environment/**'
 
 permissions:
   contents: read

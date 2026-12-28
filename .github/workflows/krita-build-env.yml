@@ -1,0 +1,105 @@
+name: Prepare Krita build environments
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [krita-engine]
+    paths:
+      - '.github/workflows/krita-build-env.yml'
+      - 'tools/krita/environment/prepare.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: krita-build-environments
+  cancel-in-progress: false
+
+jobs:
+  environment:
+    name: Build environment (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Choose immutable environment revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          script_sha=$(sha256sum tools/krita/environment/prepare.sh | cut -d' ' -f1)
+          repo="${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/$repo/krita-build-${{ matrix.abi }}:env-${script_sha:0:16}"
+          printf 'ENV_IMAGE=%s\nENV_SCRIPT_SHA=%s\n' "$image" "$script_sha" >> "$GITHUB_ENV"
+      - name: Log in to GitHub Container Registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Check existing environment
+        id: existing
+        run: |
+          if docker manifest inspect "$ENV_IMAGE" >/dev/null 2>&1; then
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'found=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Free temporary runner disk space
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          docker image prune -af
+          df -h /
+      - name: Prepare and publish environment
+        if: steps.existing.outputs.found != 'true'
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          base=invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2
+          docker pull "$base"
+          docker run --name krita-environment --user 0:0 -e HOME=/root \
+            -v "$PWD/tools/krita/environment/prepare.sh:/prepare.sh:ro" \
+            "$base" bash /prepare.sh "$ABI"
+          docker commit \
+            --change "LABEL org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --change "LABEL org.opencontainers.image.description=Krita Android $ABI build dependencies" \
+            --change "LABEL org.opencontainers.image.revision=$ENV_SCRIPT_SHA" \
+            krita-environment "$ENV_IMAGE"
+          docker push "$ENV_IMAGE"
+      - name: Record published digest
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          digest=$(docker buildx imagetools inspect "$ENV_IMAGE" --format '{{json .Manifest}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          export PINNED_IMAGE="${ENV_IMAGE%:*}@$digest"
+          mkdir -p environment
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          record = {
+              "abi": os.environ["ABI"],
+              "image": os.environ["PINNED_IMAGE"],
+              "prepareScriptSha256": os.environ["ENV_SCRIPT_SHA"],
+              "upstreamImage": "invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204@sha256:f61760b1edbb88e23ecd9b2559736f72f0e37c565ad2eafb47a62f684ea301a2",
+          }
+          Path("environment/" + record["abi"] + ".json").write_text(json.dumps(record, indent=2) + "\n")
+          print(record["image"])
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: build-environment-${{ matrix.abi }}
+          path: environment/*.json
+          if-no-files-found: error
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io
