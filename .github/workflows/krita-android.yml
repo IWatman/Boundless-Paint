@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=0.11.0-alpha.1
+          version=0.11.0-alpha.2
           type=debug
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version="${GITHUB_REF_NAME#bp-krita-v}"
@@ -101,8 +101,17 @@ jobs:
           fi
           "$tools" verify --print-certs "$apk"
           expected="$BP_APPLICATION_ID"
-          if [[ "$BP_PACKAGE_TYPE" == debug ]]; then expected+=.debug; fi
-          "$(dirname "$tools")/aapt" dump badging "$apk" | grep -F "package: name='$expected' versionCode='$BP_VERSION_CODE' versionName='$BP_VERSION'"
+          label="Boundless Paint"
+          if [[ "$BP_PACKAGE_TYPE" == debug ]]; then
+            expected+=.debug
+            label+=" Debug"
+          elif [[ "$expected" == *.preview ]]; then
+            label+=" Alpha"
+          fi
+          badging=$("$(dirname "$tools")/aapt" dump badging "$apk")
+          grep -F "package: name='$expected' versionCode='$BP_VERSION_CODE' versionName='$BP_VERSION'" <<< "$badging"
+          grep -Fx "application-label:'$label'" <<< "$badging"
+          grep -F "launchable-activity: name='org.krita.android.MainActivity'" <<< "$badging" | grep -F "label='$label'"
           unzip -Z1 "$apk" | grep -Fx "lib/${{ matrix.abi }}/libkrita_${{ matrix.abi }}.so"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

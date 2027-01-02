@@ -54,6 +54,7 @@ class KisColorLabelSelectorWidgetMenuWrapper;
 class QWidgetAction;
 class KisKeyframeChannel;
 class KisSelectionActionsAdapter;
+class KisIdleTasksManager;
 
 /**
  * A widget that shows a visualization of the layer structure.
@@ -77,9 +78,14 @@ public:
     void setCanvas(KoCanvasBase *canvas) override;
     void unsetCanvas() override;
 
+public Q_SLOTS:
+    /// Keep the shared thumbnail cache alive while an additional layer view is visible.
+    void registerThumbnailView(QWidget *view);
+
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private Q_SLOTS:
 
@@ -150,9 +156,13 @@ private:
     qint32 convertOpacityToInt(qreal opacity);
 
     KisNodeSP findNonHidableNode(KisNodeSP startNode);
+    void updateThumbnailTaskManager();
+    void setThumbnailTaskManager(KisIdleTasksManager *manager);
 private:
 
     QPointer<KisCanvas2> m_canvas;
+    QList<QPointer<QWidget>> m_thumbnailViews;
+    QPointer<KisIdleTasksManager> m_thumbnailTaskManager;
     QScopedPointer<KisSelectionActionsAdapter> m_selectionActionsAdapter;
     QMenu *m_newLayerMenu;
     QMenu *m_opLayerMenu;

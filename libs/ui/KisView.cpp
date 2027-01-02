@@ -24,6 +24,12 @@
 
 #include <QMenu>
 #include <QMessageBox>
+#ifdef Q_OS_ANDROID
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+#endif
 #include <QUrl>
 #include <QTemporaryFile>
 #include <QApplication>
@@ -1178,10 +1184,31 @@ bool KisView::queryClose()
         if (name.isEmpty())
             name = i18n("Untitled");
 
-        int res = QMessageBox::warning(this,
-                                       i18nc("@title:window", "Krita"),
-                                       i18n("<p>The document <b>'%1'</b> has been modified.</p><p>Do you want to save it?</p>", name),
-                                       QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+        const QString question = i18n("<p>The document <b>'%1'</b> has been modified.</p><p>Do you want to save it?</p>", name.toHtmlEscaped());
+#ifdef Q_OS_ANDROID
+        // Android's native QMessageBox replaces translated standard button text.
+        QDialog prompt(this);
+        prompt.setWindowTitle(i18nc("@title:window", "Krita"));
+        auto *layout = new QVBoxLayout(&prompt);
+        auto *label = new QLabel(question, &prompt);
+        label->setWordWrap(true);
+        layout->addWidget(label);
+        auto *buttons = new QDialogButtonBox(&prompt);
+        layout->addWidget(buttons);
+        auto addChoice = [&](const QString &text, QDialogButtonBox::ButtonRole role, int result) {
+            auto *button = buttons->addButton(text, role);
+            button->setMinimumHeight(48);
+            connect(button, &QPushButton::clicked, &prompt, [&prompt, result] { prompt.done(result); });
+            return button;
+        };
+        addChoice(i18n("Save"), QDialogButtonBox::AcceptRole, QMessageBox::Yes)->setDefault(true);
+        addChoice(i18n("Don't save"), QDialogButtonBox::DestructiveRole, QMessageBox::No);
+        addChoice(i18n("Cancel"), QDialogButtonBox::RejectRole, QMessageBox::Cancel);
+        const int res = prompt.exec();
+#else
+        const int res = QMessageBox::warning(this, i18nc("@title:window", "Krita"), question,
+                                             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+#endif
 
         switch (res) {
         case QMessageBox::Yes : {

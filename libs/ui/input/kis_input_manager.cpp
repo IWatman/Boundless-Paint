@@ -289,6 +289,30 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
 {
     bool retval = false;
 
+#ifdef Q_OS_ANDROID
+    // A window transition can divert TouchEnd away from the canvas. Finish
+    // the old shortcut at its last point before accepting a new sequence.
+    // Clearing the flag alone leaves a pressed left button in the matcher.
+    if (d->originatingTouchBeginEvent && (event->type() == QEvent::TouchBegin ||
+                                          event->type() == QEvent::TouchCancel ||
+                                          event->type() == QEvent::FocusOut)) {
+        const bool painting = d->touchStrokeStarted;
+        QScopedPointer<QEvent> origin(d->originatingTouchBeginEvent.take());
+        d->touchStrokeStarted = false;
+        d->resetCompressor();
+        endTouch();
+        d->allowMouseEvents();
+        KisAbstractInputAction::setInputManager(this);
+        if (painting) {
+            d->matcher.lostFocusEvent(d->previousPos);
+            d->matcher.reinitializeButtons();
+            if (event->type() == QEvent::FocusOut) return false;
+        } else if (event->type() != QEvent::TouchCancel) {
+            d->matcher.touchCancelEvent(static_cast<QTouchEvent *>(origin.data()), d->previousPos);
+        }
+    }
+#endif
+
     // Try closing any open popup widget and
     // consume input if possible.
     if (d->popupWidget) {
@@ -710,6 +734,13 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
 
     case QEvent::TouchUpdate:
     {
+#ifdef Q_OS_ANDROID
+        // Ignore the tail of a cancelled stroke until the next TouchBegin.
+        if (!d->originatingTouchBeginEvent) {
+            event->accept();
+            return true;
+        }
+#endif
         if (d->popupWasActive) {
             event->setAccepted(true);
             return true;
@@ -770,6 +801,13 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
 
     case QEvent::TouchEnd:
     {
+#ifdef Q_OS_ANDROID
+        if (!d->originatingTouchBeginEvent) {
+            event->accept();
+            return true;
+        }
+        d->originatingTouchBeginEvent.reset();
+#endif
         if (d->popupWasActive) {
             event->setAccepted(true);
             return true;
@@ -778,9 +816,9 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
         QTouchEvent *touchEvent = static_cast<QTouchEvent*>(event);
         retval = d->matcher.touchEndEvent(touchEvent);
         if (d->touchStrokeStarted) {
+            d->touchStrokeStarted = false;
             retval = d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
             d->previousPos = {0, 0};
-            d->touchStrokeStarted = false; // stroke ended
         }
 
         endTouch();

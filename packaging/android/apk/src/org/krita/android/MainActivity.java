@@ -55,7 +55,6 @@ public class MainActivity extends QtActivity {
         new ConfigsManager().handleAssets(this);
 
         DonationHelper.getInstance();
-        UpdateActivity.checkOnLaunch(this);
     }
 
     @Override

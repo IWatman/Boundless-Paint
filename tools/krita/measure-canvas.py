@@ -12,6 +12,9 @@ def main():
     parser.add_argument("--adb", default=str(Path(__file__).resolve().parents[2] /
                                              ".tools/android-sdk/platform-tools/adb.exe"))
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--package", default="app.painter.krita.debug",
+                        choices=("app.painter.krita", "app.painter.krita.preview",
+                                 "app.painter.krita.debug", "app.painter.krita.preview.debug"))
     parser.add_argument("--label", required=True)
     parser.add_argument("--stroke", nargs=4, type=int, required=True)
     parser.add_argument("--duration", type=int, default=1200)
@@ -20,8 +23,13 @@ def main():
     def shell(command):
         return subprocess.check_output([args.adb, "-s", args.serial, "shell", command], text=True)
 
-    surfaces = [s for s in shell("dumpsys SurfaceFlinger --list").splitlines()
-                if "SurfaceView[org.krita.debug/" in s and "(BLAST)" in s]
+    # Some Android 15 builds wrap the actual name in RequestedLayerState{... parentId=...}.
+    prefix = f"SurfaceView[{args.package}/"
+    surfaces = []
+    for row in shell("dumpsys SurfaceFlinger --list").splitlines():
+        name = row.strip().removeprefix("RequestedLayerState{").split(" parentId=", 1)[0].rstrip("}")
+        if name.startswith(prefix) and "(BLAST)" in name:
+            surfaces.append(name)
     if len(surfaces) != 1:
         parser.error("Expected one active Krita canvas surface")
     surface = shlex.quote(surfaces[0])
@@ -38,7 +46,7 @@ def main():
         parser.error("Insufficient presentation timestamps")
     samples.sort()
     p95 = samples[math.ceil(0.95 * len(samples)) - 1]
-    memory = shell("dumpsys meminfo org.krita.debug | grep 'TOTAL PSS:'").strip()
+    memory = shell(f"dumpsys meminfo {args.package} | grep 'TOTAL PSS:'").strip()
     print(f"{args.label}: {len(samples)} intervals, median {statistics.median(samples):.2f} ms, "
           f"p95 {p95:.2f} ms, max {samples[-1]:.2f} ms. {memory}")
 

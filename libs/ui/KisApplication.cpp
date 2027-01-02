@@ -198,7 +198,11 @@ KisApplication::KisApplication(const QString &key, int &argc, char **argv)
 
     QCoreApplication::addLibraryPath(QCoreApplication::applicationDirPath());
 
+#ifdef Q_OS_ANDROID
+    setApplicationDisplayName(QStringLiteral("Boundless Paint"));
+#else
     setApplicationDisplayName("Krita");
+#endif
     setApplicationName("krita");
     // Note: Qt docs suggest we set this, but if we do, we get resource paths of the form of krita/krita, which is weird.
     //    setOrganizationName("krita");

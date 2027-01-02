@@ -21,6 +21,15 @@ data class UpdateInfo(
     val apkSize: Long,
 )
 
+internal fun supportsUpdates(packageName: String) =
+    packageName == "app.painter.krita" || packageName == "app.painter.krita.preview"
+
+internal fun startupCheckDue(last: Long, now: Long) =
+    last <= 0 || last > now || now - last >= 86_400_000L
+
+internal fun UpdateInfo.displayNotes(fallback: String): String =
+    notes.trim().ifBlank { fallback }.let { if (it.length > 12000) it.take(11999) + "…" else it }
+
 /** Reads GitHub Releases of [repo] (`owner/name`) and picks the newest release APK. */
 class UpdateChecker(private val repo: String) {
 

@@ -9,6 +9,7 @@ package org.krita.android;
 
 class JNIWrappers {
     public static native void saveState();
+    public static native void showStartupUpdate();
 
     /**
      * Exit the app from full screen.

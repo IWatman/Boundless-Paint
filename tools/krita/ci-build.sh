@@ -16,6 +16,7 @@ export CI_COMMIT_SHORT_SHA=ac6cae86
 export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.workers.max=1"
 tar -xf /source.tar -C /build/krita
 cd krita
+/build/_install/bin/msgfmt -o /dev/null po/ru/krita.po
 chmod +x packaging/android/apk/gradlew
 sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx4g/' packaging/android/apk/gradle.properties
 printf '\norg.gradle.workers.max=1\n' >> packaging/android/apk/gradle.properties

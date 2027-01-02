@@ -176,6 +176,39 @@
 
 #ifdef Q_OS_ANDROID
 #include "BoundlessLayerPanel.h"
+#include <QShortcut>
+
+namespace {
+class BrushChooserOverlay final : public QWidget
+{
+public:
+    explicit BrushChooserOverlay(QWidget *window) : QWidget(window)
+    {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setGeometry(window->rect());
+        window->installEventFilter(this);
+        for (auto key : {Qt::Key_Back, Qt::Key_Escape}) {
+            auto *shortcut = new QShortcut(QKeySequence(key), this);
+            connect(shortcut, &QShortcut::activated, this, &QWidget::close);
+        }
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == parentWidget() && event->type() == QEvent::Resize)
+            setGeometry(parentWidget()->rect());
+        return QWidget::eventFilter(watched, event);
+    }
+
+    // Swallow the entire outside tap, so dismissal never leaves a dot.
+    void mousePressEvent(QMouseEvent *event) override { event->accept(); }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        event->accept();
+        close();
+    }
+};
+}
 #endif
 
 class ToolDockerFactory : public KoDockFactoryBase
@@ -650,12 +683,12 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     };
     auto *top = makeBar(QStringLiteral("BoundlessCommandBar"), i18n("Commands"));
     auto *bottom = makeBar(QStringLiteral("BoundlessHistoryBar"), i18n("History"));
-    auto *home = top->addAction(KisIconUtils::loadIcon("go-home"), i18n("Home"));
+    auto *home = top->addAction(KisIconUtils::loadIcon("go-home"), i18nc("Boundless tablet", "Home"));
     connect(home, &QAction::triggered, this, [this] { slotFileCloseAll(); });
     auto *space = new QWidget(top);
     space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     top->addWidget(space);
-    auto *updates = top->addAction(KisIconUtils::loadIcon("view-refresh"), i18n("Check for updates"));
+    auto *updates = top->addAction(KisIconUtils::loadIcon("view-refresh"), i18nc("Boundless tablet", "Check for updates"));
     connect(updates, &QAction::triggered, this, [this] {
         // Android can stop the whole process when it replaces the package.
         for (const auto &document : KisPart::instance()->documents()) {
@@ -669,7 +702,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
         QAndroidJniObject::callStaticMethod<void>("org/krita/android/UpdateActivity", "open",
             "(Landroid/app/Activity;)V", activity.object());
     });
-    auto *drive = top->addAction(KisIconUtils::loadIcon("document-save"), i18n("Google Drive"));
+    top->addAction(d->saveAction);
+    auto *drive = top->addAction(KisIconUtils::loadIcon("boundless-cloud"), i18n("Google Drive"));
     connect(drive, &QAction::triggered, this, [this] {
         const auto activity = QtAndroid::androidActivity();
         const auto path = QAndroidJniObject::fromString(activeKisView() ? activeKisView()->document()->path() : QString());
@@ -705,64 +739,79 @@ KisMainWindow::KisMainWindow(QUuid uuid)
     connect(resources, &KisCanvasResourceProvider::sigPaintOpPresetChanged, presets, updatePreset);
     updatePreset(resources->currentPreset());
     connect(presets, &QAction::triggered, this, [this, recentPresets] {
+        const QString panelName = QStringLiteral("BoundlessBrushPanel");
+        if (auto *open = findChild<QWidget *>(panelName, Qt::FindDirectChildrenOnly)) {
+            open->close();
+            return;
+        }
         auto *view = d->viewManager;
         auto *favorites = view->paintOpBox()->favoriteResourcesManager();
         const auto images = favorites->favoritePresetImages();
         const auto names = favorites->favoritePresetNamesList();
-        QDialog dialog(this, Qt::Dialog | Qt::FramelessWindowHint);
-        auto *layout = new QVBoxLayout(&dialog);
+        // A separate Android window can take the end of the first canvas
+        // touch sequence with it while the preset chooser is being dismissed.
+        auto *overlay = new BrushChooserOverlay(this);
+        overlay->setObjectName(panelName);
+        auto *panel = new QFrame(overlay);
+        panel->setAttribute(Qt::WA_NoMousePropagation);
+        panel->setAutoFillBackground(true);
+        panel->setFrameShape(QFrame::StyledPanel);
+        connect(d->mdiArea, &QMdiArea::subWindowActivated, overlay, &QWidget::close);
+        auto *layout = new QVBoxLayout(panel);
         auto *recent = new QHBoxLayout();
-        layout->addWidget(new QLabel(i18n("Recent brushes"), &dialog));
+        layout->addWidget(new QLabel(i18n("Recent brushes"), panel));
         layout->addLayout(recent);
         for (const auto &item : *recentPresets) {
             const auto preset = item.toStrongRef();
             if (!preset || !preset->valid()) continue;
-            auto *button = new QToolButton(&dialog);
+            auto *button = new QToolButton(panel);
             button->setIcon(QIcon(QPixmap::fromImage(preset->image())));
             button->setIconSize(QSize(40, 40));
             button->setFixedSize(48, 48);
             button->setToolTip(preset->name());
             recent->addWidget(button);
-            connect(button, &QToolButton::clicked, &dialog, [view, &dialog, preset] {
-                dialog.accept();
+            connect(button, &QToolButton::clicked, panel, [view, overlay, preset] {
+                overlay->close();
                 view->paintOpBox()->restoreResource(preset);
             });
         }
         recent->addStretch();
-        layout->addWidget(new QLabel(i18n("Favorites"), &dialog));
+        layout->addWidget(new QLabel(i18n("Favorites"), panel));
         auto *grid = new QGridLayout();
         layout->addLayout(grid);
         const int count = qMin(12, qMin(images.size(), names.size()));
         for (int i = 0; i < count; ++i) {
-            auto *button = new QToolButton(&dialog);
+            auto *button = new QToolButton(panel);
             button->setIcon(QIcon(QPixmap::fromImage(images.at(i))));
             button->setToolTip(names.at(i));
             button->setIconSize(QSize(52, 52));
             button->setFixedSize(64, 64);
             grid->addWidget(button, i / 4, i % 4);
-            connect(button, &QToolButton::clicked, &dialog, [&, i] {
-                dialog.accept();
+            connect(button, &QToolButton::clicked, panel, [overlay, favorites, i] {
+                overlay->close();
                 favorites->slotChangeActivePaintop(i);
             });
         }
         auto addButton = [&](const char *id, const QString &label) {
             auto *action = view->actionCollection()->action(id);
             if (!action) return;
-            auto *button = new QPushButton(label, &dialog);
+            auto *button = new QPushButton(label, panel);
             button->setMinimumHeight(44);
             layout->addWidget(button);
-            connect(button, &QPushButton::clicked, &dialog, [&, action] {
-                dialog.accept();
+            connect(button, &QPushButton::clicked, panel, [overlay, action] {
+                overlay->close();
                 action->trigger();
             });
         };
         addButton("show_brush_presets", i18n("All brush presets"));
         addButton("show_brush_editor", i18n("Brush settings"));
-        auto *close = new QPushButton(i18n("Close"), &dialog);
+        auto *close = new QPushButton(i18n("Close"), panel);
         layout->addWidget(close);
-        connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-        dialog.move(mapToGlobal(QPoint(50, menuBar()->height() + 10)));
-        dialog.exec();
+        connect(close, &QPushButton::clicked, overlay, &QWidget::close);
+        panel->adjustSize();
+        panel->move(50, menuBar()->height() + 10);
+        overlay->show();
+        overlay->raise();
     });
     auto addResourceSlider = [this, quickTools](const QString &label, const char *icon, bool size) {
         QAction *action = quickTools->addAction(KisIconUtils::loadIcon(icon), label);
@@ -960,6 +1009,8 @@ KisMainWindow::KisMainWindow(QUuid uuid)
             auto *tree = new BoundlessLayerTree(panel);
             tree->setObjectName(QStringLiteral("BoundlessLayerTree"));
             tree->setModel(source->model());
+            QMetaObject::invokeMethod(layers, "registerThumbnailView",
+                                      Qt::DirectConnection, Q_ARG(QWidget *, tree));
             if (auto *proxy = qobject_cast<KisNodeFilterProxyModel *>(source->model())) {
                 if (auto *model = qobject_cast<KisNodeModel *>(proxy->sourceModel())) {
                     model->setPreferredThumnalSize(BoundlessLayerDelegate::thumbnailSize);
@@ -1036,7 +1087,17 @@ KisMainWindow::KisMainWindow(QUuid uuid)
             QScroller::grabGesture(scroll->viewport(), QScroller::TouchGesture);
             auto *page = new QWidget(scroll);
             auto *column = new QVBoxLayout(page);
-            const int columns = qBound(2, (dialog.width() - 70) / 104, 4);
+            // Choose a grid that fits translated words. QToolButton normally
+            // elides the middle of even short two-word tool names.
+            int minimumWidth = 104;
+            const QFontMetrics metrics(page->font());
+            for (const auto &group : groups) {
+                for (const auto &entry : group.second) {
+                    for (const QString &word : entry.second.split(QLatin1Char(' ')))
+                        minimumWidth = qMax(minimumWidth, metrics.horizontalAdvance(word) + 12);
+                }
+            }
+            const int columns = qBound(1, (dialog.width() - 56) / minimumWidth, 4);
             for (const auto &group : groups) {
                 auto *grid = new QGridLayout();
                 int position = 0;
@@ -1046,10 +1107,10 @@ KisMainWindow::KisMainWindow(QUuid uuid)
                     QAction *action = factory ? nullptr : d->viewManager->actionCollection()->action(id);
                     if (!factory && !action) continue;
                     auto *button = new QToolButton(page);
-                    button->setText(entry.second);
+                    button->setAccessibleName(entry.second);
                     button->setToolTip(factory ? factory->toolTip() : action->text());
-                    button->setIcon(factory ? KisIconUtils::loadIcon(factory->iconName()) : action->icon());
-                    if (button->icon().isNull()) {
+                    QIcon icon = factory ? KisIconUtils::loadIcon(factory->iconName()) : action->icon();
+                    if (icon.isNull()) {
                         static const QMap<QString, QString> icons = {
                             {"invert_selection", "filter-invert"}, {"layersize", "transform_icons_main"},
                             {"krita_filter_hsvadjustment", "extended_color_selector"},
@@ -1057,13 +1118,25 @@ KisMainWindow::KisMainWindow(QUuid uuid)
                             {"krita_filter_desaturate", "color-adjustment-mode-lightness"},
                             {"imagesize", "transform_icons_main"}, {"canvassize", "tool_rect_selection"}
                         };
-                        button->setIcon(KisIconUtils::loadIcon(icons.value(id, QStringLiteral("configure"))));
+                        icon = KisIconUtils::loadIcon(icons.value(id, QStringLiteral("configure")));
                     }
-                    button->setIconSize(QSize(32, 32));
-                    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+                    auto *contents = new QVBoxLayout(button);
+                    contents->setContentsMargins(4, 5, 4, 5);
+                    contents->setSpacing(3);
+                    auto *symbol = new QLabel(button);
+                    symbol->setPixmap(icon.pixmap(32, 32, action && !action->isEnabled() ? QIcon::Disabled : QIcon::Normal));
+                    symbol->setAttribute(Qt::WA_TransparentForMouseEvents);
+                    contents->addWidget(symbol, 0, Qt::AlignHCenter);
+                    auto *caption = new QLabel(entry.second, button);
+                    caption->setAttribute(Qt::WA_TransparentForMouseEvents);
+                    caption->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+                    caption->setWordWrap(true);
+                    caption->setMinimumHeight(metrics.lineSpacing() * 2);
+                    caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                    contents->addWidget(caption);
                     button->setAutoRaise(true);
-                    button->setMinimumSize(74, 76);
-                    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+                    button->setMinimumSize(74, 45 + metrics.lineSpacing() * 2);
+                    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
                     KAcceleratorManager::setNoAccel(button);
                     if (action) {
                         button->setEnabled(action->isEnabled());
@@ -1100,12 +1173,12 @@ KisMainWindow::KisMainWindow(QUuid uuid)
             {i18n("Shapes"), {{"KritaShape/KisToolLine", i18n("Line")},
                               {"KritaShape/KisToolRectangle", i18n("Rectangle")},
                               {"KritaShape/KisToolEllipse", i18n("Ellipse")},
-                              {"KisToolPolygon", i18n("Polygon")},
+                              {"KisToolPolygon", i18nc("Boundless tablet", "Polygon")},
                               {"KisToolPolyline", i18n("Polyline")}}},
             {i18n("Symmetry"), {{"hmirror_action", i18n("Horizontal")},
                                 {"vmirror_action", i18n("Vertical")}}},
             {i18n("Perspective"), {{"KisAssistantTool", i18n("Assistants")}}},
-            {i18n("Canvas"), {{"zoom_to_fit", i18n("Fit")},
+            {i18n("Canvas"), {{"zoom_to_fit", i18nc("Boundless tablet", "Fit")},
                               {"mirror_canvas", i18n("Mirror")},
                               {"rotate_canvas_right", i18n("Rotate")},
                               {"reset_canvas_rotation", i18n("Reset")}}}
@@ -1114,10 +1187,10 @@ KisMainWindow::KisMainWindow(QUuid uuid)
             {i18n("Selection"), {{"KisToolSelectOutline", i18n("Lasso")},
                                  {"KisToolSelectRectangular", i18n("Rectangle")},
                                  {"KisToolSelectContiguous", i18n("Wand")},
-                                 {"KisToolSelectPolygonal", i18n("Polygon")},
+                                 {"KisToolSelectPolygonal", i18nc("Boundless tablet", "Polygon")},
                                  {"KisToolSelectElliptical", i18n("Ellipse")},
                                  {"KisToolSelectSimilar", i18n("Color")},
-                                 {"KisToolSelectPath", i18n("Path")},
+                                 {"KisToolSelectPath", i18nc("Boundless tablet", "Path")},
                                  {"select_all", i18n("Select All")},
                                  {"deselect", i18n("Deselect")},
                                  {"invert_selection", i18n("Invert")}}},
@@ -1125,7 +1198,7 @@ KisMainWindow::KisMainWindow(QUuid uuid)
                                  {"KisToolTransform", i18n("Transform")},
                                  {"rotateLayerCW90", i18n("Rotate")},
                                  {"layersize", i18n("Scale")}}},
-            {i18n("Adjust"), {{"krita_filter_hsvadjustment", i18n("HSV/HSL")},
+            {i18nc("Boundless tablet", "Adjust"), {{"krita_filter_hsvadjustment", i18n("HSV/HSL")},
                               {"krita_filter_colorbalance", i18n("Color Balance")},
                               {"krita_filter_desaturate", i18n("Desaturate")}}},
             {i18n("Canvas"), {{"KisToolCrop", i18n("Crop")},

@@ -92,6 +92,42 @@ KisSplashScreen::KisSplashScreen(bool themed, QWidget *parent, Qt::WindowFlags f
 
 void KisSplashScreen::updateSplashImage()
 {
+#ifdef Q_OS_ANDROID
+    // Keep the upstream artwork and credits together in the About dialog.
+    const bool starting = !m_displayLinks && !parentWidget();
+    m_brandingSvg->setVisible(!starting);
+    m_bannerSvg->setVisible(!starting);
+    m_artCreditsLabel->setVisible(!starting);
+    if (starting) {
+        const QSize size = QApplication::primaryScreen()->availableGeometry().size();
+        const int unit = qMin(size.width(), size.height());
+        setFixedSize(size);
+        lblSplash->setFixedSize(size);
+        QPixmap background(size * devicePixelRatioF());
+        background.setDevicePixelRatio(devicePixelRatioF());
+        background.fill(QColor(QStringLiteral("#10142b")));
+        QPainter p(&background);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const int side = unit * 2 / 5;
+        const int mid = size.height() / 2;
+        p.drawPixmap(QRect((size.width() - side) / 2, mid - side * 3 / 4, side, side),
+                     QPixmap(QStringLiteral(":/splash/boundless.png")));
+        QFont title = font();
+        title.setPixelSize(qMax(18, unit / 17));
+        title.setWeight(QFont::DemiBold);
+        p.setFont(title);
+        p.setPen(Qt::white);
+        p.drawText(QRect(0, mid + unit / 18, size.width(), unit / 10),
+                   Qt::AlignCenter, QStringLiteral("Boundless Paint"));
+        p.end();
+        lblSplash->setPixmap(background);
+        m_loadingTextLabel->setAlignment(Qt::AlignCenter);
+        m_loadingTextLabel->setTextFormat(Qt::PlainText);
+        m_loadingTextLabel->setGeometry(0, mid + unit / 6, size.width(), unit / 12);
+        m_loadingTextLabel->setStyleSheet(QStringLiteral("color: #bbc6e5; background: transparent;"));
+        return;
+    }
+#endif
     constexpr int SPLASH_HEIGHT_LOADING = 480;
     constexpr int SPLASH_HEIGHT_ABOUT = 320;
 
@@ -269,6 +305,12 @@ void KisSplashScreen::displayRecentFiles(bool show) {
 
 void KisSplashScreen::setLoadingText(QString text)
 {
+#ifdef Q_OS_ANDROID
+    if (!m_displayLinks && !parentWidget()) {
+        m_loadingTextLabel->setText(text);
+        return;
+    }
+#endif
     int larger = 12;
     int notAsLarge = larger - 1;
     QString htmlText = QStringLiteral("<span style='font: %3pt;'><span style='font: bold %4pt;'>%1</span><br><i>%2</i></span>")

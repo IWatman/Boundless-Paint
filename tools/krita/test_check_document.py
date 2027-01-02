@@ -18,6 +18,14 @@ def document(layers):
 
 
 class DocumentTest(unittest.TestCase):
+    def test_rgba_default_channel_locks_survive_reload(self):
+        def paint_layer(flags):
+            return document(f'<layer nodetype="paintlayer" colorspacename="RGBA" channellockflags="{flags}"/>')
+
+        self.assertEqual(paint_layer(""), paint_layer("1111"))
+        self.assertNotEqual(paint_layer(""), paint_layer("1110"))
+        self.assertNotEqual(paint_layer(""), paint_layer("111"))
+
     def test_layer_moved_out_of_group_with_unchanged_order_and_pixels(self):
         layer = '<layer name="Paint"><masks><mask name="Mask"/></masks></layer>'
         grouped = document(f'<layer name="Group"><layers>{layer}</layers></layer>')

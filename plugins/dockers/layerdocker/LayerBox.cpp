@@ -13,6 +13,7 @@
 #include "LayerBox.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QToolButton>
 #include <QLayout>
 #include <QMouseEvent>
@@ -542,7 +543,7 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
 
     if (m_canvas) {
         m_canvas->disconnectCanvasObserver(this);
-        m_nodeModel->setIdleTaskManager(0);
+        setThumbnailTaskManager(nullptr);
         m_nodeModel->setDummiesFacade(0, 0, 0, 0, 0);
         m_selectionActionsAdapter.reset();
 
@@ -577,9 +578,7 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
                                       m_selectionActionsAdapter.data(),
                                       m_nodeManager);
 
-        if (isVisible()) {
-            m_nodeModel->setIdleTaskManager(m_canvas->viewManager()->idleTasksManager());
-        }
+        updateThumbnailTaskManager();
 
         connect(m_image, SIGNAL(sigAboutToBeDeleted()), SLOT(notifyImageDeleted()));
         connect(m_image, SIGNAL(sigNodeCollapsedChanged()), SLOT(slotNodeCollapsedChanged()));
@@ -632,6 +631,7 @@ void LayerBox::setCanvas(KoCanvasBase *canvas)
 void LayerBox::unsetCanvas()
 {
     setEnabled(false);
+    setThumbnailTaskManager(nullptr);
     if (m_canvas) {
         m_newLayerMenu->clear();
     }
@@ -648,16 +648,59 @@ void LayerBox::unsetCanvas()
 void LayerBox::showEvent(QShowEvent *event)
 {
     QDockWidget::showEvent(event);
-
-    if (m_canvas) {
-        m_nodeModel->setIdleTaskManager(m_canvas->viewManager()->idleTasksManager());
-    }
+    updateThumbnailTaskManager();
 }
 
 void LayerBox::hideEvent(QHideEvent *event)
 {
     QDockWidget::hideEvent(event);
-    m_nodeModel->setIdleTaskManager(0);
+    updateThumbnailTaskManager();
+}
+
+void LayerBox::registerThumbnailView(QWidget *view)
+{
+    if (!view || view == this || m_thumbnailViews.contains(view)) return;
+
+    m_thumbnailViews.append(view);
+    view->installEventFilter(this);
+    connect(view, &QObject::destroyed, this, [this] {
+        for (auto it = m_thumbnailViews.begin(); it != m_thumbnailViews.end();) {
+            if (it->isNull()) it = m_thumbnailViews.erase(it);
+            else ++it;
+        }
+        updateThumbnailTaskManager();
+    });
+    updateThumbnailTaskManager();
+}
+
+bool LayerBox::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
+        for (const auto &view : m_thumbnailViews) {
+            if (view.data() == watched) {
+                updateThumbnailTaskManager();
+                break;
+            }
+        }
+    }
+    return QDockWidget::eventFilter(watched, event);
+}
+
+void LayerBox::updateThumbnailTaskManager()
+{
+    bool visible = isVisible();
+    for (const auto &view : m_thumbnailViews) {
+        visible |= view && view->isVisible();
+    }
+    setThumbnailTaskManager(m_canvas && visible ? m_canvas->viewManager()->idleTasksManager() : nullptr);
+}
+
+void LayerBox::setThumbnailTaskManager(KisIdleTasksManager *manager)
+{
+    // Avoid re-registering the idle task when another consumer shows or hides.
+    if (m_thumbnailTaskManager == manager) return;
+    m_thumbnailTaskManager = manager;
+    m_nodeModel->setIdleTaskManager(manager);
 }
 
 void LayerBox::notifyImageDeleted()

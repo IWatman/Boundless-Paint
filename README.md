@@ -10,7 +10,7 @@
 Krita's painting engines, brush presets, canvas and document model power a compact tablet workspace.
 Google Drive backup and GitHub updates are integrated into the Android app.
 
-[Download the published alpha](https://github.com/IWatman/Boundless-Paint/releases/tag/bp-krita-v0.11.0-alpha.1) ·
+[Download the published alpha](https://github.com/IWatman/Boundless-Paint/releases/tag/bp-krita-v0.11.0-alpha.2) ·
 [Русский](docs/README.ru.md) ·
 [Build instructions](tools/krita/README.md) ·
 [Report an issue](https://github.com/IWatman/Boundless-Paint/issues)
@@ -37,12 +37,12 @@ The document model retains data structures needed to preserve existing KRA files
 
 ## Install
 
-The published alpha is **0.11.0-alpha.1**.
+The published alpha is **0.11.0-alpha.2**.
 
 | Device | APK |
 |---|---|
-| ARM64 Android tablet | [arm64-v8a](https://github.com/IWatman/Boundless-Paint/releases/download/bp-krita-v0.11.0-alpha.1/boundless-paint-krita-0.11.0-alpha.1-arm64-v8a.apk) |
-| x86_64 Android emulator | [x86_64](https://github.com/IWatman/Boundless-Paint/releases/download/bp-krita-v0.11.0-alpha.1/boundless-paint-krita-0.11.0-alpha.1-x86_64.apk) |
+| ARM64 Android tablet | [arm64-v8a](https://github.com/IWatman/Boundless-Paint/releases/download/bp-krita-v0.11.0-alpha.2/boundless-paint-krita-0.11.0-alpha.2-arm64-v8a.apk) |
+| x86_64 Android emulator | [x86_64](https://github.com/IWatman/Boundless-Paint/releases/download/bp-krita-v0.11.0-alpha.2/boundless-paint-krita-0.11.0-alpha.2-x86_64.apk) |
 
 1. Download the APK for your device.
 2. Open it and allow installation from your browser or file manager when Android asks.
@@ -53,10 +53,12 @@ The declared minimum is Android 7.0 / API 24. Available APKs are 64-bit.
 
 ## Update from the app
 
-1. Open a drawing and save all modified documents.
-2. Tap the circular-arrow button in the upper-right toolbar.
-3. Review the release notes and tap **Download**.
-4. If prompted, allow this app to install updates, return to it and confirm Android's installation dialog.
+Alpha and stable builds check GitHub at startup, at most once a day after a successful check.
+When a compatible release is available, the app shows the version and release notes.
+Choose **Update** to download it or **Later** to keep working.
+
+To check manually at any time, open a drawing, save all modified documents and tap the circular arrow in the upper-right toolbar.
+If prompted, allow this app to install updates, return to it and confirm Android's installation dialog.
 
 The updater selects the matching architecture and release channel and checks the package, version and signing certificate.
 Development artifacts from Actions have a separate debug package and do not use the published alpha update channel.
@@ -66,12 +68,12 @@ Development artifacts from Actions have a separate debug package and do not use 
 | Area | Status |
 |---|---|
 | ARM64 and x86_64 builds | Built locally from the complete source |
-| Android integrations | 21 unit tests for Drive, release selection and update downloads |
+| Android integrations | 26 unit tests for Drive, authorization errors, release selection, startup prompts and downloads |
 | Document checker | Regression tests cover layer hierarchy and hidden-layer offsets |
 | In-app GitHub update | Full download and installation tested on an Android 14 x86_64 emulator |
 | Tablet layer controls | Selection, visibility, holding, scrolling and basic layer operations tested on the emulator |
-| Google Drive | Integration implemented. Backup and restore with a real account still need testing |
-| Physical stylus and large brushes | Device testing and performance work remain in progress |
+| Google Drive | Account connection and folder setup verified on an Android 15 tablet. Backup and restore with a real account still need testing |
+| Physical stylus and large brushes | Wet Paint tested with simulated gestures on XP-Pen. Fast strokes with large tips can still lag. Physical stylus testing remains in progress. |
 
 Report the device model, Android version, app version, brush and canvas size when describing a drawing or stylus problem.
 

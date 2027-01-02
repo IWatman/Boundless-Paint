@@ -1,5 +1,6 @@
 package app.painter.update
 
+import org.krita.R
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -200,22 +201,21 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmation = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirmation == null) {
-                    UpdateInstallBus.publish(InstallStatus.Failure("Install confirmation missing"))
+                    UpdateInstallBus.publish(InstallStatus.Failure(context.getString(R.string.update_confirmation_missing)))
                 } else {
                     try {
                         context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         UpdateInstallBus.publish(InstallStatus.ConfirmShown)
                     } catch (failure: Exception) {
-                        UpdateInstallBus.publish(InstallStatus.Failure(failure.message ?: "Cannot open install confirmation"))
+                        UpdateInstallBus.publish(InstallStatus.Failure(context.getString(R.string.update_confirmation_failed)))
                     }
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> UpdateInstallBus.publish(InstallStatus.Success)
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateInstallBus.publish(InstallStatus.Aborted)
             else -> {
-                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 UpdateInstallBus.publish(
-                    InstallStatus.Failure(message?.takeIf { it.isNotBlank() } ?: "Installer status $status"),
+                    InstallStatus.Failure(context.getString(R.string.update_installer_status, status)),
                 )
             }
         }

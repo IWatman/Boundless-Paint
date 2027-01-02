@@ -8,7 +8,6 @@ import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
@@ -33,29 +32,27 @@ class DriveAuthController(private val activity: ComponentActivity) : DriveTokenR
         val continuation = pending ?: return@registerForActivityResult
         pending = null
         val data = result.data
-        if (result.resultCode != Activity.RESULT_OK || data == null) {
-            continuation.resumeWithException(DriveAuthCancelledException())
+        if (data == null) {
+            continuation.resumeWithException(if (result.resultCode == Activity.RESULT_CANCELED)
+                DriveAuthCancelledException() else DriveAuthorizationFailure(null, false))
             return@registerForActivityResult
         }
         runCatching { Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data) }
             .onSuccess { authorization ->
                 val token = authorization.accessToken
-                if (token.isNullOrEmpty()) {
+                if (result.resultCode != Activity.RESULT_OK) {
+                    continuation.resumeWithException(DriveAuthCancelledException())
+                } else if (token.isNullOrEmpty()) {
                     continuation.resumeWithException(DriveException(0, "Google returned no access token"))
                 } else {
                     continuation.resume(token)
                 }
             }
-            .onFailure { error ->
-                continuation.resumeWithException(
-                    if (error is ApiException && error.statusCode == CommonStatusCodes.CANCELED) {
-                        DriveAuthCancelledException()
-                    } else {
-                        DriveException(0, error.message ?: "Google authorization failed")
-                    },
-                )
-            }
+            .onFailure { error -> continuation.resumeWithException(asFailure(error)) }
     }
+
+    private fun asFailure(error: Throwable) =
+        authorizationFailure((error as? ApiException)?.statusCode, error.message)
 
     private var pending: CancellableContinuation<String>? = null
 
@@ -92,7 +89,12 @@ class DriveAuthController(private val activity: ComponentActivity) : DriveTokenR
                         pending = null
                         continuation.resumeWithException(DriveException(0, "Google authorization needs a resolution"))
                     } else {
-                        launcher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        try {
+                            launcher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        } catch (error: Exception) {
+                            pending = null
+                            continuation.resumeWithException(asFailure(error))
+                        }
                     }
                 } else {
                     pending = null
@@ -107,13 +109,12 @@ class DriveAuthController(private val activity: ComponentActivity) : DriveTokenR
             .addOnFailureListener { error ->
                 if (pending !== continuation || !continuation.isActive) return@addOnFailureListener
                 pending = null
-                continuation.resumeWithException(
-                    if (error is ApiException && error.statusCode == CommonStatusCodes.CANCELED) {
-                        DriveAuthCancelledException()
-                    } else {
-                        DriveException(0, error.message ?: "Google authorization failed")
-                    },
-                )
+                continuation.resumeWithException(asFailure(error))
+            }
+            .addOnCanceledListener {
+                if (pending !== continuation || !continuation.isActive) return@addOnCanceledListener
+                pending = null
+                continuation.resumeWithException(DriveAuthCancelledException())
             }
         continuation.invokeOnCancellation { if (pending === continuation) pending = null }
     }

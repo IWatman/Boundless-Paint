@@ -15,7 +15,7 @@ def inspect(path):
         if image is None:
             raise ValueError(f"{path}: missing image")
         # A flat list cannot tell whether a layer moved out of a group or a mask changed parents.
-        keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop",
+        keys = ("name", "nodetype", "visible", "locked", "opacity", "compositeop", "colorspacename",
                 "channelflags", "channellockflags", "passthrough", "x", "y")
         layers = []
 
@@ -25,6 +25,13 @@ def inspect(path):
                 if tag in ("layers", "masks"):
                     visit(node, depth)
                 elif tag in ("layer", "mask"):
+                    # The KRA loader expands the empty default to one true bit
+                    # per channel (KRA::stringToFlags). Only normalize the
+                    # known four-channel case, never a partial lock mask.
+                    if (node.get("nodetype") == "paintlayer" and
+                            node.get("colorspacename", image.get("colorspacename")) == "RGBA" and
+                            not node.get("channellockflags")):
+                        node.set("channellockflags", "1111")
                     layers.append((depth, *(node.get(key) for key in keys)))
                     visit(node, depth + 1)
 

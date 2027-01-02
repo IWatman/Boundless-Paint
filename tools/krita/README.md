@@ -59,11 +59,23 @@ For a fork, publish environments under its registry namespace and update the man
 
 ## Release identities
 
-Tags `bp-krita-vX.Y.Z-alpha.N` use `app.painter.krita.preview`.
-Stable tags `bp-krita-vX.Y.Z` use `app.painter.krita`.
+| Build | Android name | Application ID |
+| --- | --- | --- |
+| Stable tag `bp-krita-vX.Y.Z` | Boundless Paint | `app.painter.krita` |
+| Alpha tag `bp-krita-vX.Y.Z-alpha.N` | Boundless Paint Alpha | `app.painter.krita.preview` |
+| Local debug | Boundless Paint Debug | `app.painter.krita.debug` |
+| CI debug for an alpha | Boundless Paint Debug | `app.painter.krita.preview.debug` |
+
+The Android source namespace remains `org.krita` for Qt and JNI compatibility.
+Local builds and CI check both the application label and launcher activity in the packaged APK.
+
 Release assets must be named `boundless-paint-krita-VERSION-ABI.apk` and signed with the same project release key.
 Publish the corresponding modified source and license information with every release.
-Google Drive requires OAuth registration for the package ID and signing certificate.
+For Google Drive, register each package ID and signing certificate SHA-1 pair as an Android OAuth client
+in the existing Boundless Paint Google Cloud project. Use `apksigner verify --print-certs` on the signed APK.
+Alpha and stable releases need separate entries even when they share the release key. A locally generated
+debug key can differ from a CI key. If Google reports `UNREGISTERED_ON_API_CONSOLE`, compare both fields
+with the installed APK before changing any existing registrations.
 
 ## Completed device checks
 
@@ -72,6 +84,14 @@ A locally signed preview build numbered `0.11.0-alpha.0` found and downloaded th
 `0.11.0-alpha.1`, opened permission settings and the system confirmation, then updated in place.
 The installed APK SHA-256 matched the published artifact.
 The recent document and saved KRA SHA-256 were preserved. A subsequent check found no newer release.
+
+The startup prompt was also tested on Android 14 x86_64 using an isolated preview build and live GitHub release notes.
+Choosing **Later** suppressed the prompt on immediate restart. The manual check still opened the prompt.
+**Update** opened Android installation settings. Modified documents blocked the manual check.
+The test used a temporary signing key, so it stopped before installation.
+
+Google Drive sign-in and folder setup were verified on an Android 15 XP-Pen tablet.
+Updating the local debug APK preserved the account link and folder IDs.
 
 The emulator also covered layer visibility, holding active and inactive thumbnails, scrolling without selecting,
 drawing, undo/redo and document persistence. Live Drive backup/restore and physical stylus behavior still need testing.

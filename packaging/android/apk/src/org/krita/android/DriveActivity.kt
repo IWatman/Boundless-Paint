@@ -1,5 +1,6 @@
 package org.krita.android
 
+import org.krita.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -43,7 +44,7 @@ class DriveActivity : ComponentActivity() {
         setContentView(ScrollView(this).apply { addView(controls) })
         status = TextView(this).apply { textSize = 18f }
         controls.addView(status)
-        button("Connect Google Drive") {
+        button(getString(R.string.drive_connect)) {
             val token = auth.requestToken()
             val account = withContext(Dispatchers.IO) {
                 val user = api.about(token)
@@ -58,10 +59,10 @@ class DriveActivity : ComponentActivity() {
                 }
                 user
             }
-            status.text = account.email
+            status.text = getString(R.string.drive_connected, account.email)
         }
         controls.addView(Switch(this).apply {
-            text = "Sync after saving"
+            text = getString(R.string.drive_auto_sync)
             isChecked = settings.autoSync
             setOnCheckedChangeListener { _, checked ->
                 synchronized(stateGuard) {
@@ -70,15 +71,15 @@ class DriveActivity : ComponentActivity() {
                 }
             }
         })
-        button("Back up saved project") {
-            require(source.isNotBlank()) { "Save the current project as a KRA first" }
+        button(getString(R.string.drive_back_up)) {
+            require(source.isNotBlank()) { getString(R.string.drive_save_first) }
             val session = captureSession(settings)
             val token = auth.requestToken()
             withContext(Dispatchers.IO) { upload(applicationContext, source, token, session) }
-            status.text = "Project saved to Drive"
+            status.text = getString(R.string.drive_project_saved)
         }
-        button("Export saved drawing as PNG") {
-            require(source.isNotBlank()) { "Save the current project as a KRA first" }
+        button(getString(R.string.drive_export_png)) {
+            require(source.isNotBlank()) { getString(R.string.drive_save_first) }
             val token = auth.requestToken()
             withContext(Dispatchers.IO) {
                 val folders = checkedFolders(settings, token)
@@ -88,17 +89,17 @@ class DriveActivity : ComponentActivity() {
                 try {
                     ZipFile(temp).use { archive ->
                         val png = requireNotNull(archive.getEntry("mergedimage.png"))
-                        require(png.size in 1..64L * 1024 * 1024) { "Invalid PNG size or larger than 64 MiB" }
+                        require(png.size in 1..64L * 1024 * 1024) { getString(R.string.drive_png_size) }
                         val bytes = ByteArray(png.size.toInt())
                         archive.getInputStream(png).use { input ->
                             var offset = 0
                             while (offset < bytes.size) {
                                 currentCoroutineContext().ensureActive()
                                 val count = input.read(bytes, offset, minOf(65536, bytes.size - offset))
-                                require(count > 0) { "Incomplete PNG in project" }
+                                require(count > 0) { getString(R.string.drive_png_incomplete) }
                                 offset += count
                             }
-                            require(input.read() == -1) { "Invalid PNG size in project" }
+                            require(input.read() == -1) { getString(R.string.drive_png_invalid) }
                         }
                         currentCoroutineContext().ensureActive()
                         api.uploadDrawing(token, folders.drawingsId, "$name-${System.currentTimeMillis()}.png",
@@ -108,36 +109,36 @@ class DriveActivity : ComponentActivity() {
                     temp.delete()
                 }
             }
-            status.text = "Drawing saved to Drive"
+            status.text = getString(R.string.drive_drawing_saved)
         }
-        button("Restore a copy") {
+        button(getString(R.string.drive_restore)) {
             val token = auth.requestToken()
             val backups = withContext(Dispatchers.IO) {
                 val folders = checkedFolders(settings, token)
                 api.listBackups(token, folders.projectsId)
             }
             if (backups.isEmpty()) {
-                status.text = "No KRA backups"
+                status.text = getString(R.string.drive_no_backups)
             } else {
-                status.text = "Choose a backup to restore"
-                AlertDialog.Builder(this).setTitle("Restore a copy")
+                status.text = getString(R.string.drive_choose_backup)
+                AlertDialog.Builder(this).setTitle(getString(R.string.drive_restore))
                     .setItems(backups.map { it.name }.toTypedArray()) { _, index ->
                         runOperation { restore(token, backups[index]) }
-                    }.setOnCancelListener { status.text = "Restore cancelled" }.show()
+                    }.setOnCancelListener { status.text = getString(R.string.drive_restore_cancelled) }.show()
             }
         }
-        button("Disconnect") {
+        button(getString(R.string.drive_disconnect)) {
             synchronized(stateGuard) {
                 sessionVersion++
                 settings.clear()
                 preferences(applicationContext).edit().remove("error").apply()
             }
-            status.text = "Disconnected"
+            status.text = getString(R.string.drive_disconnected)
         }
-        button("Close") { finish() }
-        val last = settings.lastSyncMs.takeIf { it > 0 }?.let { java.util.Date(it).toString() }
-        status.text = listOfNotNull(settings.account?.email ?: "Google Drive", last,
-            preferences(this).getString("error", null)).joinToString("\n")
+        button(getString(R.string.drive_close)) { finish() }
+        val last = settings.lastSyncMs.takeIf { it > 0 }?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
+        status.text = listOfNotNull(settings.account?.email ?: getString(R.string.drive_service), last,
+            preferences(this).getString("error", null)?.let { DriveMessages.stored(this, it) }).joinToString("\n")
     }
 
     private fun button(label: String, action: suspend () -> Unit) {
@@ -150,15 +151,22 @@ class DriveActivity : ComponentActivity() {
     private fun runOperation(action: suspend () -> Unit) {
         if (!controls.isEnabled) return
         controls.isEnabled = false
-        status.text = "Working…"
+        status.text = getString(R.string.drive_working)
         ui.launch {
             try {
                 action()
             } catch (error: CancellationException) {
-                status.text = "Drive operation cancelled"
+                status.text = getString(R.string.drive_cancelled)
                 throw error
             } catch (error: Exception) {
-                status.text = error.message ?: "Drive operation failed"
+                val description = DriveMessages.failure(this@DriveActivity, error)
+                status.text = description
+                if (!isFinishing && !isDestroyed && error !is DriveAuthCancelledException) {
+                    AlertDialog.Builder(this@DriveActivity)
+                        .setTitle(R.string.drive_service)
+                        .setMessage(description)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                }
             } finally {
                 controls.isEnabled = true
             }

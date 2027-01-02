@@ -164,10 +164,19 @@ KisSpacingInformation KisColorSmudgeOp::paintAt(const KisPaintInformation& info)
 
     KisDabShape shape(scale, ratio, rotation);
 
-    QPointF scatteredPos =
-        m_scatterOption.apply(info,
-                              brush->maskWidth(shape, 0, 0, info),
-                              brush->maskHeight(shape, 0, 0, info));
+    const int width = brush->maskWidth(shape, 0, 0, info);
+    const int height = brush->maskHeight(shape, 0, 0, info);
+    QPointF scatteredPos = m_scatterOption.apply(info, width, height);
+#ifdef Q_OS_ANDROID
+    // Align only the origin of large legacy wet tips. This lets the dab cache
+    // reuse the untextured mask while pressure, rotation and paper still apply.
+    if (qMin(width, height) >= 256 && !m_smudgeRateOption.useNewEngine() &&
+        m_smudgeRateOption.mode() == KisSmudgeLengthOptionData::DULLING_MODE &&
+        brush->brushApplication() == ALPHAMASK && brush->supportsCaching()) {
+        const QPointF hotSpot = brush->hotSpot(shape, info);
+        scatteredPos = hotSpot + (scatteredPos - hotSpot).toPoint();
+    }
+#endif
 
     const qreal smudgeRadiusPortion = m_smudgeRadiusOption.isChecked() ? m_smudgeRadiusOption.computeSizeLikeValue(info) : 0.0;
 

@@ -1,5 +1,7 @@
 package app.painter.drive
 
+import com.google.android.gms.common.api.CommonStatusCodes
+
 /** Google account linked to Drive, as reported by the Drive API for the current token. */
 data class DriveAccount(val email: String, val displayName: String?)
 
@@ -23,6 +25,17 @@ class DriveException(val code: Int, message: String) : Exception(message)
 
 /** The user dismissed the Google account/consent sheet. */
 class DriveAuthCancelledException : Exception("Google sign-in was cancelled")
+
+/** Do not surface the raw Play services status, which may contain account details. */
+internal class DriveAuthorizationFailure(val status: Int?, val unregistered: Boolean) :
+    Exception("Google authorization failed")
+
+internal fun authorizationFailure(status: Int?, detail: String?): Exception {
+    val unregistered = detail?.contains("UNREGISTERED_ON_API_CONSOLE", ignoreCase = true) == true
+    // Google can return a failed authorization in a cancelled activity result.
+    if (!unregistered && status == CommonStatusCodes.CANCELED) return DriveAuthCancelledException()
+    return DriveAuthorizationFailure(status, unregistered)
+}
 
 /** Supplies a short-lived OAuth access token for [DRIVE_SCOPE], showing Google's sheet when necessary. */
 fun interface DriveTokenRequester {

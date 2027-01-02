@@ -155,6 +155,24 @@ void resetRotation()
 
 #ifdef Q_OS_ANDROID
 extern "C" JNIEXPORT void JNICALL
+Java_org_krita_android_JNIWrappers_showStartupUpdate(JNIEnv *, jclass)
+{
+    // The network check can finish after the user has started a drawing.
+    // Inspect documents only on the Qt thread, just like the toolbar action.
+    QMetaObject::invokeMethod(KisApplication::instance(), [] {
+        if (!KisPart::exists() || QApplication::activeModalWidget()) return;
+        for (const auto &doc : KisPart::instance()->documents()) {
+            if (doc && (doc->isModified() || doc->isSaving())) return;
+        }
+        const auto activity = QtAndroid::androidActivity();
+        if (activity.isValid()) {
+            QAndroidJniObject::callStaticMethod<void>("org/krita/android/UpdateActivity", "openStartup",
+                "(Landroid/app/Activity;)V", activity.object());
+        }
+    }, Qt::QueuedConnection);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_org_krita_android_JNIWrappers_saveState(JNIEnv* /*env*/,
                                              jobject /*obj*/,
                                              jint    /*n*/)
@@ -791,6 +809,14 @@ extern "C" MAIN_EXPORT int MAIN_FN(int argc, char **argv)
         return 1;
     }
 
+#ifdef Q_OS_ANDROID
+    // Start the non-blocking check after the splash and recovery dialogs.
+    const auto activity = QtAndroid::androidActivity();
+    if (activity.isValid()) {
+        QAndroidJniObject::callStaticMethod<void>("org/krita/android/UpdateActivity", "checkOnLaunch",
+            "(Landroid/app/Activity;)V", activity.object());
+    }
+#endif
     int state = KisApplication::exec();
 
     {

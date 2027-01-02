@@ -21,6 +21,8 @@ export KDECI_ANDROID_ABI="$BP_ABI" KDECI_WORKDIR_PATH=/build KDECI_SHARED_INSTAL
 cd /build/krita
 tar -xOf /source.tar tools/krita/sync-source.py > /tmp/bp-sync-source.py
 python3 /tmp/bp-sync-source.py /source.tar /build/krita
+# The upstream translation target can succeed with a stale catalog after a msgfmt error.
+/build/_install/bin/msgfmt -o /dev/null po/ru/krita.po
 cmake --build _build --parallel 6 --target install
 export CI_COMMIT_SHORT_SHA=ac6cae86
 python3 -u build-tools/ci-scripts/build-android-package.py
@@ -30,6 +32,10 @@ python3 -u build-tools/ci-scripts/build-android-package.py
 )
 apk="_packaging/krita-$BP_ABI-5.2.9-ac6cae86-debug.apk"
 /opt/android-tooling/sdk/build-tools/34.0.0/apksigner verify "$apk"
+badging=$(/opt/android-tooling/sdk/build-tools/34.0.0/aapt dump badging "$apk")
+grep -F "package: name='app.painter.krita.debug'" <<< "$badging"
+grep -Fx "application-label:'Boundless Paint Debug'" <<< "$badging"
+grep -F "launchable-activity: name='org.krita.android.MainActivity'" <<< "$badging" | grep -F "label='Boundless Paint Debug'"
 cp "$apk" "/out/$BP_OUTPUT"
 '@
 docker run --rm --mount "type=bind,source=$archive,target=/source.tar,readonly" `

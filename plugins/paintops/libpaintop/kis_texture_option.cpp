@@ -35,6 +35,7 @@
 #include <strokes/KisMaskingBrushCompositeOpFactory.h>
 #include <kis_random_accessor_ng.h>
 #include <KoCompositeOpRegistry.h>
+#include <KoIntegerMaths.h>
 
 #include <KoCanvasResourcesIds.h>
 #include <KoCanvasResourcesInterface.h>
@@ -260,11 +261,45 @@ void KisTextureOption::apply(KisFixedPaintDeviceSP dab, const QPoint &offset, co
     KisPaintDeviceSP mask = m_maskInfo->mask();
     const QRect maskBounds = m_maskInfo->maskBounds();
 
-    KisCachedPaintDevice::Guard g(mask, KoColorSpaceRegistry::instance()->alpha8(), m_cachedPaintDevice);
-    KisPaintDeviceSP maskPatch = g.device();
-
     int x = offset.x() % maskBounds.width() - m_offsetX;
     int y = offset.y() % maskBounds.height() - m_offsetY;
+    const qreal strength = m_strengthOption.apply(info);
+
+#ifdef Q_OS_ANDROID
+    // Alpha-only wet brushes repeat a small paper pattern across a large dab.
+    // Read one period instead of allocating and painting a second tiled device.
+    const qint64 period = qint64(maskBounds.width()) * maskBounds.height();
+    if (m_texturingMode == KisTextureOptionData::MULTIPLY &&
+        mask->colorSpace() == KoColorSpaceRegistry::instance()->alpha8() &&
+        dab->colorSpace() == mask->colorSpace() && maskBounds.topLeft().isNull() &&
+        period <= 1024 * 1024 && period <= qint64(rect.width()) * rect.height()) {
+        QByteArray pattern(int(period), Qt::Uninitialized);
+        auto *bytes = reinterpret_cast<quint8 *>(pattern.data());
+        mask->readBytes(bytes, maskBounds);
+        const quint8 amount = KoColorSpaceMaths<qreal, quint8>::scaleToA(strength);
+        const int w = maskBounds.width(), h = maskBounds.height();
+        const int start = (x % w + w) % w;
+        int row = (y % h + h) % h;
+        quint8 *dst = dab->data();
+        for (int j = 0; j < rect.height(); ++j) {
+            const quint8 *src = bytes + row * w;
+            int col = start;
+            for (int left = rect.width(); left > 0; col = 0) {
+                const int n = qMin(w - col, left);
+                for (int i = 0; i < n; ++i) {
+                    dst[i] = UINT8_MULT3(src[col + i], dst[i], amount);
+                }
+                dst += n;
+                left -= n;
+            }
+            if (++row == h) row = 0;
+        }
+        return;
+    }
+#endif
+
+    KisCachedPaintDevice::Guard g(mask, KoColorSpaceRegistry::instance()->alpha8(), m_cachedPaintDevice);
+    KisPaintDeviceSP maskPatch = g.device();
 
     const QRect maskPatchRect = QRect(x, y, rect.width(), rect.height());
 
@@ -272,9 +307,6 @@ void KisTextureOption::apply(KisFixedPaintDeviceSP dab, const QPoint &offset, co
     fillPainter.setCompositeOpId(COMPOSITE_COPY);
     fillPainter.fillRect(kisGrowRect(maskPatchRect, 1), mask, maskBounds);
     fillPainter.end();
-
-    // Compute final strength
-    qreal strength = m_strengthOption.apply(info);
 
     // Select mask compositing op
     KoChannelInfo::enumChannelValueType alphaChannelType = KoChannelInfo::UINT8;

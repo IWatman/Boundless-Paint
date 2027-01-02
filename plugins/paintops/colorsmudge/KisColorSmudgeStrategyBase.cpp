@@ -11,6 +11,82 @@
 #include "kis_fixed_paint_device.h"
 #include "kis_paint_device.h"
 #include "KisColorSmudgeSampleUtils.h"
+#ifdef Q_OS_ANDROID
+#include <QSemaphore>
+#include <QThread>
+#include <QThreadPool>
+#include <kis_random_accessor_ng.h>
+#include <kis_selection.h>
+#include <atomic>
+
+namespace {
+// Most tiles inside a round tip return immediately. Skip fully transparent
+// corners without requesting a writable tile or compositing empty pixels.
+bool hasCoverage(const quint8 *mask, int stride, int rows, int cols)
+{
+    for (int y = 0; y < rows; ++y) {
+        const quint8 *line = mask + y * stride;
+        quint8 coverage = 0;
+        for (int x = 0; x < cols; ++x) coverage |= line[x];
+        if (coverage) return true;
+    }
+    return false;
+}
+
+// A legacy dulling dab has a single source color. Keep the 16-bit overlay,
+// but composite into it directly instead of filling and copying two full dabs.
+void paintSolidDab(KisPaintDeviceSP device, const QRect &rect, const quint8 *mask,
+                   const KoColor &color, float opacity)
+{
+    const KoCompositeOp *op = device->colorSpace()->compositeOp(COMPOSITE_COPY);
+    auto first = device->createRandomAccessorNG();
+    QVector<QPair<int, int>> bands;
+    for (int y = rect.top(); y <= rect.bottom();) {
+        const int rows = qMin(first->numContiguousRows(y), rect.bottom() - y + 1);
+        bands.append(qMakePair(y, rows));
+        y += rows;
+    }
+
+    // A band ends on a tile boundary. Only one accessor can write any given
+    // tile, and the next dab cannot sample the layer until all writers finish.
+    std::atomic<int> next {0};
+    auto render = [&](KisRandomAccessorSP it) {
+        for (;;) {
+            const int i = next.fetch_add(1, std::memory_order_relaxed);
+            if (i >= bands.size()) break;
+            const int y = bands.at(i).first;
+            const int rows = bands.at(i).second;
+            const quint8 *rowMask = mask + (y - rect.y()) * rect.width();
+            for (int x = rect.left(); x <= rect.right();) {
+                const int cols = qMin(it->numContiguousColumns(x), rect.right() - x + 1);
+                const quint8 *tileMask = rowMask + (x - rect.x());
+                if (hasCoverage(tileMask, rect.width(), rows, cols)) {
+                    it->moveTo(x, y);
+                    // Zero source stride is KoCompositeOp's constant-color mode.
+                    op->composite(it->rawData(), it->rowStride(x, y), color.data(), 0,
+                                  tileMask, rect.width(), rows, cols, opacity);
+                }
+                x += cols;
+            }
+        }
+    };
+
+    QSemaphore finished;
+    int workers = 0;
+    const int limit = qMin(3, qMin(QThread::idealThreadCount() - 1, bands.size() - 1));
+    for (; workers < limit; ++workers) {
+        auto it = device->createRandomAccessorNG();
+        if (!QThreadPool::globalInstance()->tryStart([&, it]() mutable {
+            render(it);
+            it.clear();
+            finished.release();
+        })) break;
+    }
+    render(first);
+    if (workers) finished.acquire(workers);
+}
+}
+#endif
 
 /**********************************************************************************/
 /*                 DabColoringStrategyMask                                        */
@@ -200,12 +276,32 @@ KisColorSmudgeStrategyBase::blendBrush(const QVector<KisPainter *> dstPainters, 
         }
     }
 
-    m_blendDevice->setRect(dstRect);
-    m_blendDevice->lazyGrowBufferWithoutInitialization();
-
     DabColoringStrategy &coloringStrategy = this->coloringStrategy();
 
     const qreal dullingRateOpacity = this->dullingRateOpacity(opacity, smudgeRateValue);
+
+#ifdef Q_OS_ANDROID
+    if (m_useDullingMode && coloringStrategy.supportsFusedDullingBlending() &&
+        m_smearOp->id() == COMPOSITE_COPY && qFuzzyCompare(dullingRateOpacity, OPACITY_OPAQUE_F) &&
+        dstPainters.size() == 1 && dstRect.width() >= 256 && dstRect.height() >= 256 &&
+        maskDab && maskDab->bounds().size() == dstRect.size() && maskDab->pixelSize() == 1) {
+        KisPainter *dst = dstPainters.first();
+        KisPaintDeviceSP device = dst->device();
+        if (!dst->selection() && !dst->hasMirroring() && !device->defaultBounds()->wrapAroundMode() &&
+            dst->channelFlags().count(false) == 0 && dst->compositeOpId() == COMPOSITE_COPY &&
+            device->colorSpace() == m_preparedDullingColor.colorSpace()) {
+            KoColor fill(m_preparedDullingColor);
+            if (colorRateOpacity > 0) {
+                const KoColor paint = currentPaintColor.convertedTo(fill.colorSpace());
+                m_colorRateOp->composite(fill.data(), 1, paint.data(), 1, nullptr, 0, 1, 1, colorRateOpacity);
+            }
+            paintSolidDab(device, dstRect, maskDab->constData(), fill, finalPainterOpacity(opacity, smudgeRateValue));
+            return;
+        }
+    }
+#endif
+    m_blendDevice->setRect(dstRect);
+    m_blendDevice->lazyGrowBufferWithoutInitialization();
 
     if (colorRateOpacity > 0 &&
         m_useDullingMode &&

@@ -12836,6 +12836,182 @@ msgstr "Установить источник для копирования"
 msgid "&File"
 msgstr "&Файл"
 
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Add paint layer"
+msgstr "Добавить слой"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Adjust"
+msgstr "Коррекция"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "All brush presets"
+msgstr "Все наборы кистей"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Assistants"
+msgstr "Вспомогательные инструменты"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Brush opacity"
+msgstr "Непрозрачность кисти"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Brush settings"
+msgstr "Настройки кисти"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Check for updates"
+msgstr "Проверить обновления"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Commands"
+msgstr "Команды"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Create"
+msgstr "Создать"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Deselect"
+msgstr "Снять выделение"
+
+#: libs/ui/KisView.cpp
+#, kde-format
+msgid "Don't save"
+msgstr "Не сохранять"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Enclose and fill"
+msgstr "Заливка области"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Fit"
+msgstr "Вписать"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Google Drive"
+msgstr "Google Диск"
+
+#: libs/ui/BoundlessLayerPanel.h
+#, kde-format
+msgid "Group"
+msgstr "Группа"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "HSV/HSL"
+msgstr "HSV/HSL"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Home"
+msgstr "Главная"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Layer options"
+msgstr "Свойства слоя"
+
+#: libs/ui/BoundlessLayerPanel.h
+#, kde-format
+msgid "Merge down"
+msgstr "Объединить с нижним"
+
+#: libs/ui/BoundlessLayerPanel.h
+#, kde-format
+msgid "Move down"
+msgstr "Вниз"
+
+#: libs/ui/BoundlessLayerPanel.h
+#, kde-format
+msgid "Move up"
+msgstr "Вверх"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Opacity: %1%"
+msgstr "Непрозрачность: %1%"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Path"
+msgstr "Контур"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgctxt "Boundless tablet"
+msgid "Polygon"
+msgstr "Многоугольник"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Polyline"
+msgstr "Ломаная"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Quick tools"
+msgstr "Быстрые инструменты"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Recent brushes"
+msgstr "Недавние кисти"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Sample"
+msgstr "Пипетка"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Sample color"
+msgstr "Взять цвет"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Save all open documents and wait for saving to finish before updating."
+msgstr "Перед обновлением сохраните все открытые документы и дождитесь завершения сохранения."
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Size: %1 px"
+msgstr "Размер: %1 пикс."
+
+#: libs/ui/BoundlessLayerPanel.h
+#, kde-format
+msgid "Unlock"
+msgstr "Разблокировать"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Updates"
+msgstr "Обновления"
+
+#: libs/ui/KisMainWindow.cpp
+#, kde-format
+msgid "Wand"
+msgstr "Волшебная палочка"
+
 #: krita/krita5.xmlgui:46 libs/widgetutils/xmlgui/ui_standards.xmlgui:61
 #: plugins/extensions/resourcemanager/resourcemanager.xmlgui:4
 #: plugins/extensions/samplescreencolor/samplescreencolor.xmlgui:4

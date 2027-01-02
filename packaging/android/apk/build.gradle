@@ -169,12 +169,6 @@ android {
             assets.srcDirs = ['assets']
             jniLibs.srcDirs = ['libs', 'lib']
         }
-        nightly {
-            manifest.srcFile 'flavors/next/AndroidManifest.xml'
-        }
-        debug {
-            manifest.srcFile 'flavors/debug/AndroidManifest.xml'
-        }
     }
 
     buildTypes {
@@ -186,14 +180,18 @@ android {
         nightly {
             initWith release
             applicationIdSuffix ".next"
+            resValue 'string', 'boundless_app_name', 'Boundless Paint Nightly'
         }
         debug {
             applicationIdSuffix ".debug"
+            resValue 'string', 'boundless_app_name', 'Boundless Paint Debug'
         }
     }
 
     defaultConfig {
-        applicationId System.getenv('BP_APPLICATION_ID') ?: 'org.krita'
+        def packageId = System.getenv('BP_APPLICATION_ID') ?: 'app.painter.krita'
+        applicationId packageId
+        resValue 'string', 'boundless_app_name', (packageId.endsWith('.preview') ? 'Boundless Paint Alpha' : 'Boundless Paint')
         compileSdk androidCompileSdkVersion.toInteger()
         ndkVersion "27.3.13750724"
 
